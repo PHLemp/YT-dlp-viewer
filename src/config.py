@@ -1,6 +1,6 @@
 """Typed download configuration shared by the sidebar, the downloader and the job manager."""
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 from typing import Literal
 
 from .constants import (
@@ -47,3 +47,47 @@ class DownloadConfig:
     @property
     def format_label(self) -> str:
         return self.audio_format if self.is_audio else self.video_container
+
+    def to_dict(self) -> dict:
+        """User settings, for the history (``output_tpl`` is resolved per job)."""
+        data = asdict(self)
+        del data["output_tpl"]
+        return data
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "DownloadConfig":
+        """Inverse of :meth:`to_dict`; unknown or ill-typed values fall back to the defaults."""
+        defaults = cls()
+        values = {
+            f.name: data[f.name]
+            for f in fields(cls)
+            if f.name != "output_tpl" and isinstance(data.get(f.name), type(getattr(defaults, f.name)))
+        }
+        if values.get("mode") not in ("video", "audio"):
+            values.pop("mode", None)
+        return cls(**values)
+
+
+_COMMON_FIELDS = ("output_dir", "mode", "embed_metadata", "embed_thumbnail", "no_playlist", "rate_limit", "use_cookies")
+_AUDIO_FIELDS = ("audio_format", "audio_quality", "audio_normalize")
+_VIDEO_FIELDS = ("quality", "video_container", "write_subs", "embed_subs")
+
+
+def changed_fields(old: DownloadConfig, new: DownloadConfig) -> list[str]:
+    """
+    Settings that differ between *old* and *new*, ignoring those that have no
+    effect in either configuration (e.g. the audio format of two video downloads).
+    """
+    either = (old, new)
+    names = list(_COMMON_FIELDS)
+    if any(not c.no_playlist for c in either):
+        names.append("fast_download")
+    if any(c.use_cookies for c in either):
+        names.append("cookies_browser")
+    if any(c.is_audio for c in either):
+        names += _AUDIO_FIELDS
+    if any(not c.is_audio for c in either):
+        names += _VIDEO_FIELDS
+        if any(c.write_subs or c.embed_subs for c in either):
+            names.append("sub_langs")
+    return [name for name in names if getattr(old, name) != getattr(new, name)]

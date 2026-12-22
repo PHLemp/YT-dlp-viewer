@@ -6,6 +6,7 @@ and the history entry is always written when the job ends.
 """
 
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from .config import DownloadConfig
 from .constants import (
     FAST_HOURLY_GUARD_ACCOUNT,
     FAST_HOURLY_GUARD_GUEST,
+    HISTORY_ERRORS_MAX,
     JOB_LOG_MAX_LINES,
     MAX_CONCURRENT_DOWNLOADS,
     MAX_CONCURRENT_PLAYLISTS,
@@ -81,6 +83,30 @@ class Job:
     @property
     def active(self) -> bool:
         return self.status in ACTIVE_STATUSES
+
+    @property
+    def error_lines(self) -> list[str]:
+        """yt-dlp ``ERROR`` lines: per playlist item, or from the log for a single video."""
+        if self.playlist is not None:
+            return list(self.playlist.errors)
+        return [line for line in self.log if line.startswith("ERROR")]
+
+    def summary(self) -> dict:
+        """Outcome details shown in the queue and kept in the history entry."""
+        summary = {
+            "returncode": self.returncode,
+            "error": self.error,
+            "error_kinds": sorted(self.error_kinds),
+            "errors": self.error_lines[-HISTORY_ERRORS_MAX:],
+        }
+        playlist = self.playlist
+        if playlist is not None:
+            summary["playlist"] = {
+                "total": playlist.total, "ok": playlist.ok, "skipped": playlist.skipped,
+                "unavailable": playlist.unavailable, "failed": playlist.failed,
+                "rate_limited": playlist.rate_limited,
+            }
+        return summary
 
     def log_tail(self, n: int = 60) -> str:
         return "\n".join(self.log[-n:])
@@ -237,6 +263,7 @@ class DownloadManager:
         except OSError as exc:
             self._finish(job, FAILED, error=str(exc))
             return
+        self._adopt_legacy_archive(job, plan)
 
         playlist = job.playlist
         if playlist is not None and plan.chunk_cmd is not None:
@@ -418,6 +445,21 @@ class DownloadManager:
             job._proc = None
         return proc.returncode
 
+    def _adopt_legacy_archive(self, job: Job, plan: DownloadPlan) -> None:
+        """
+        Archives used to be per mode/extension only: copy an old one to the
+        current name so that resuming the playlist still skips finished items.
+        """
+        if not plan.archive or not plan.legacy_archive:
+            return
+        archive, legacy = Path(plan.archive), Path(plan.legacy_archive)
+        if archive.exists() or not legacy.exists():
+            return
+        try:
+            shutil.copyfile(legacy, archive)
+        except OSError as exc:
+            self._append_log(job, f"[app] Could not reuse the archive {legacy}: {exc}")
+
     def _record_unavailable(self, job: Job, archive: str, entries: list[str]) -> None:
         """
         Add permanently unavailable videos to the download archive so that a
@@ -454,6 +496,8 @@ class DownloadManager:
             "status":     STATUS_ICONS[status],
             "output":     "\n".join(job.log),
             "output_dir": job.output_dir or job.cfg.output_dir,
+            "summary":    job.summary(),
+            "config":     job.cfg.to_dict(),
         })
         with self._lock:
             job._proc = None

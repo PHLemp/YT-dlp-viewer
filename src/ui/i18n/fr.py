@@ -17,7 +17,7 @@ STRINGS: dict[str, str] = {
     "btn_download":   "⬇️ Télécharger",
     "btn_info":       "ℹ️ Informations",
     "btn_formats":    "📋 Formats disponibles",
-    "btn_clear_help": "Effacer la sortie",
+    "btn_clear_help": "Effacer les URL et les résultats affichés",
     "warn_no_url":    "⚠️ Veuillez entrer au moins une URL.",
     # -------------------------------------------------------------------------
     # Sidebar
@@ -91,6 +91,7 @@ STRINGS: dict[str, str] = {
     # Info view
     # -------------------------------------------------------------------------
     "spinner_info":       "Récupération des informations…",
+    "lookup_outdated":    "Les réglages ont changé depuis cette recherche : cliquez de nouveau sur le bouton pour actualiser.",
     "info_error":         "❌ Impossible de récupérer les informations. Vérifiez l'URL.",
     "info_title":         "Titre",
     "info_uploader":      "Uploader",
@@ -106,11 +107,18 @@ STRINGS: dict[str, str] = {
     "fmt_col_res":        "Résolution",
     "fmt_col_size":       "Taille (Mo)",
     "info_formats_error": "❌ Erreur (code de retour : {code})",
+    "info_playlist_badge":   "📃 Playlist — {n} élément(s)",
+    "info_playlist_download_hint": "Toute la playlist sera téléchargée, dans un sous-dossier à son nom.",
+    "info_playlist_no_playlist_hint": "« Vidéo seule » est activée, mais ce lien désigne uniquement une playlist : toutes ses vidéos seront téléchargées.",
+    "info_total_duration":   "Durée totale",
+    "info_playlist_entries": "Contenu de la playlist ({n})",
+    "info_playlist_unreadable": "⚠️ Ce lien contient une playlist que YouTube ne rend pas accessible (privée, supprimée ou introuvable) : seule cette vidéo sera téléchargée.",
+    "info_playlist_unreadable_cookies": "S'il s'agit d'une playlist privée de votre compte, cochez « 🍪 Utiliser les cookies du navigateur ».",
     # -------------------------------------------------------------------------
     # History view
     # -------------------------------------------------------------------------
     "history_header":      "📜 Historique",
-    "history_count":       "{n} entrée(s) — sauvegardé dans `history.json`",
+    "history_count":       "{n} entrée(s)",
     "history_empty":       "Aucun téléchargement effectué pour l'instant.",
     "history_clear_btn":   "Tout effacer",
     "history_url":         "URL",
@@ -170,4 +178,22 @@ STRINGS: dict[str, str] = {
     "age_restricted_hint":    "🔞 Vidéo soumise à une limite d'âge : YouTube exige d'être connecté. Cochez « Utiliser les cookies du navigateur » dans la barre latérale (en étant connecté à YouTube dans {browser}), puis relancez.",
     "age_restricted_cookies_hint": "🔞 Vidéo soumise à une limite d'âge, refusée malgré les cookies de {browser}. Vérifiez que vous êtes connecté à YouTube dans {browser} avec un compte majeur, puis relancez.",
     "process_error":          "Erreur : {error}",
+    # -------------------------------------------------------------------------
+    # History, relaunch & URL submission
+    # -------------------------------------------------------------------------
+    "history_clear_confirm":      "Supprimer définitivement les {n} entrées de l'historique ?",
+    "history_clear_confirm_btn":  "🗑️ Confirmer la suppression",
+    "history_filter_label":       "Filtrer par statut",
+    "history_filter_all":         "Tous",
+    "history_more_btn":           "Afficher plus ({n} restante(s))",
+    "relaunch_btn":               "🔁 Relancer",
+    "relaunch_same_btn":          "Mêmes réglages",
+    "relaunch_current_btn":       "Réglages actuels",
+    "relaunch_no_change":         "Identiques aux réglages d'origine.",
+    "relaunch_no_saved":          "Réglages d'origine non enregistrés pour cette entrée.",
+    "relaunch_no_cookies":        "sans cookies",
+    "relaunch_cookies_hint":      "🔞 Cette vidéo demande les cookies : cochez « 🍪 Utiliser les cookies du navigateur » dans la barre latérale avant de relancer.",
+    "value_on":                   "oui",
+    "value_off":                  "non",
+    "urls_duplicate":             "{n} URL déjà dans la file, ignorée(s).",
 }

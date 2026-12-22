@@ -17,7 +17,7 @@ STRINGS: dict[str, str] = {
     "btn_download":   "⬇️ Downloaden",
     "btn_info":       "ℹ️ Informatie",
     "btn_formats":    "📋 Beschikbare formaten",
-    "btn_clear_help": "Uitvoer wissen",
+    "btn_clear_help": "URL's en weergegeven resultaten wissen",
     "warn_no_url":    "⚠️ Voer minimaal één URL in.",
     # -------------------------------------------------------------------------
     # Sidebar
@@ -91,6 +91,7 @@ STRINGS: dict[str, str] = {
     # Info view
     # -------------------------------------------------------------------------
     "spinner_info":       "Informatie ophalen…",
+    "lookup_outdated":    "De instellingen zijn sinds deze opvraging gewijzigd: klik opnieuw op de knop om te vernieuwen.",
     "info_error":         "❌ Informatie kon niet worden opgehaald. Controleer de URL.",
     "info_title":         "Titel",
     "info_uploader":      "Uploader",
@@ -106,11 +107,18 @@ STRINGS: dict[str, str] = {
     "fmt_col_res":        "Resolutie",
     "fmt_col_size":       "Grootte (MB)",
     "info_formats_error": "❌ Fout (retourcode: {code})",
+    "info_playlist_badge":   "📃 Afspeellijst — {n} item(s)",
+    "info_playlist_download_hint": "De hele afspeellijst wordt gedownload, in een submap met haar naam.",
+    "info_playlist_no_playlist_hint": "„Enkele video” staat aan, maar deze link verwijst alleen naar een afspeellijst: al haar video's worden gedownload.",
+    "info_total_duration":   "Totale duur",
+    "info_playlist_entries": "Inhoud van de afspeellijst ({n})",
+    "info_playlist_unreadable": "⚠️ Deze link bevat een afspeellijst die YouTube niet toegankelijk maakt (privé, verwijderd of niet gevonden): alleen deze video wordt gedownload.",
+    "info_playlist_unreadable_cookies": "Is het een privé-afspeellijst van je account, vink dan „🍪 Browsercookies gebruiken” aan.",
     # -------------------------------------------------------------------------
     # History view
     # -------------------------------------------------------------------------
     "history_header":      "📜 Geschiedenis",
-    "history_count":       "{n} item(s) — opgeslagen in `history.json`",
+    "history_count":       "{n} item(s)",
     "history_empty":       "Nog geen downloads.",
     "history_clear_btn":   "Alles wissen",
     "history_url":         "URL",
@@ -170,4 +178,22 @@ STRINGS: dict[str, str] = {
     "age_restricted_hint":    "🔞 Video met leeftijdsbeperking: YouTube vereist dat je bent ingelogd. Vink „Browsercookies gebruiken” aan in de zijbalk (ingelogd bij YouTube in {browser}) en probeer het opnieuw.",
     "age_restricted_cookies_hint": "🔞 Video met leeftijdsbeperking, geweigerd ondanks de cookies van {browser}. Controleer of je in {browser} met een volwassen account bij YouTube bent ingelogd en probeer het opnieuw.",
     "process_error":          "Fout: {error}",
+    # -------------------------------------------------------------------------
+    # History, relaunch & URL submission
+    # -------------------------------------------------------------------------
+    "history_clear_confirm":      "Alle {n} items definitief uit de geschiedenis verwijderen?",
+    "history_clear_confirm_btn":  "🗑️ Verwijderen bevestigen",
+    "history_filter_label":       "Filteren op status",
+    "history_filter_all":         "Alle",
+    "history_more_btn":           "Meer tonen (nog {n})",
+    "relaunch_btn":               "🔁 Opnieuw starten",
+    "relaunch_same_btn":          "Zelfde instellingen",
+    "relaunch_current_btn":       "Huidige instellingen",
+    "relaunch_no_change":         "Gelijk aan de oorspronkelijke instellingen.",
+    "relaunch_no_saved":          "De oorspronkelijke instellingen zijn voor dit item niet opgeslagen.",
+    "relaunch_no_cookies":        "zonder cookies",
+    "relaunch_cookies_hint":      "🔞 Deze video vereist cookies: vink „🍪 Browsercookies gebruiken” aan in de zijbalk voordat je opnieuw start.",
+    "value_on":                   "ja",
+    "value_off":                  "nee",
+    "urls_duplicate":             "{n} URL('s) al in de wachtrij, overgeslagen.",
 }

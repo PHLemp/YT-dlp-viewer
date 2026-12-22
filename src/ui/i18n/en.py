@@ -17,7 +17,7 @@ STRINGS: dict[str, str] = {
     "btn_download":   "⬇️ Download",
     "btn_info":       "ℹ️ Information",
     "btn_formats":    "📋 Available formats",
-    "btn_clear_help": "Clear output",
+    "btn_clear_help": "Clear the URLs and the displayed results",
     "warn_no_url":    "⚠️ Please enter at least one URL.",
     # -------------------------------------------------------------------------
     # Sidebar
@@ -91,6 +91,7 @@ STRINGS: dict[str, str] = {
     # Info view
     # -------------------------------------------------------------------------
     "spinner_info":       "Fetching information…",
+    "lookup_outdated":    "The settings have changed since this lookup: click the button again to refresh.",
     "info_error":         "❌ Could not retrieve information. Check the URL.",
     "info_title":         "Title",
     "info_uploader":      "Uploader",
@@ -106,11 +107,18 @@ STRINGS: dict[str, str] = {
     "fmt_col_res":        "Resolution",
     "fmt_col_size":       "Size (MB)",
     "info_formats_error": "❌ Error (return code: {code})",
+    "info_playlist_badge":   "📃 Playlist — {n} item(s)",
+    "info_playlist_download_hint": "The whole playlist will be downloaded, into a sub-folder named after it.",
+    "info_playlist_no_playlist_hint": "“Single video” is on, but this link only points to a playlist: all its videos will be downloaded.",
+    "info_total_duration":   "Total duration",
+    "info_playlist_entries": "Playlist content ({n})",
+    "info_playlist_unreadable": "⚠️ This link contains a playlist that YouTube does not make accessible (private, deleted or not found): only this video will be downloaded.",
+    "info_playlist_unreadable_cookies": "If it is a private playlist of your account, tick “🍪 Use browser cookies”.",
     # -------------------------------------------------------------------------
     # History view
     # -------------------------------------------------------------------------
     "history_header":      "📜 History",
-    "history_count":       "{n} entry/entries — saved in `history.json`",
+    "history_count":       "{n} entry/entries",
     "history_empty":       "No downloads yet.",
     "history_clear_btn":   "Clear all",
     "history_url":         "URL",
@@ -170,4 +178,22 @@ STRINGS: dict[str, str] = {
     "age_restricted_hint":    "🔞 Age-restricted video: YouTube requires you to be signed in. Tick “Use browser cookies” in the sidebar (while signed in to YouTube in {browser}), then try again.",
     "age_restricted_cookies_hint": "🔞 Age-restricted video, refused despite the {browser} cookies. Make sure you are signed in to YouTube in {browser} with an adult account, then try again.",
     "process_error":          "Error: {error}",
+    # -------------------------------------------------------------------------
+    # History, relaunch & URL submission
+    # -------------------------------------------------------------------------
+    "history_clear_confirm":      "Permanently delete the {n} history entries?",
+    "history_clear_confirm_btn":  "🗑️ Confirm deletion",
+    "history_filter_label":       "Filter by status",
+    "history_filter_all":         "All",
+    "history_more_btn":           "Show more ({n} remaining)",
+    "relaunch_btn":               "🔁 Relaunch",
+    "relaunch_same_btn":          "Same settings",
+    "relaunch_current_btn":       "Current settings",
+    "relaunch_no_change":         "Identical to the original settings.",
+    "relaunch_no_saved":          "The original settings were not saved for this entry.",
+    "relaunch_no_cookies":        "no cookies",
+    "relaunch_cookies_hint":      "🔞 This video requires cookies: tick “🍪 Use browser cookies” in the sidebar before relaunching.",
+    "value_on":                   "yes",
+    "value_off":                  "no",
+    "urls_duplicate":             "{n} URL(s) already in the queue, skipped.",
 }

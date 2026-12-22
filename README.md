@@ -77,7 +77,7 @@ python3 -m venv .venv
 2. Paste one or more URLs (one per line).
 3. Click **⬇️ Download**. Downloads run in the background, so you can keep using the page.
 
-**ℹ️ Information** shows the video details, **📋 Available formats** lists every format offered by the site.
+**ℹ️ Information** shows the video or playlist details, **📋 Available formats** lists every format offered by the site.
 
 ### Updating yt-dlp
 

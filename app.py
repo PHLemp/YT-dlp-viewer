@@ -1,11 +1,14 @@
 import streamlit as st
 
+from src.ui.actions import show_queued_toasts, start_downloads
 from src.ui.download_view import render_jobs
 from src.ui.history_view import render_history
 from src.ui.i18n import get_t
-from src.ui.info_view import render_formats, render_info
+from src.ui.info_view import clear_lookup, render_lookup, start_lookup
 from src.ui.sidebar import render_sidebar
-from src.ui.state import get_manager
+
+_URLS = "url_input"
+_CLEAR_URLS = "_clear_urls"
 
 # ---------------------------------------------------------------------------
 # Page configuration
@@ -34,6 +37,7 @@ st.markdown(
 
 cfg = render_sidebar()
 t = get_t()
+show_queued_toasts()
 
 # ---------------------------------------------------------------------------
 # Header
@@ -46,10 +50,15 @@ st.caption(t["app_caption"])
 # URL input + action buttons
 # ---------------------------------------------------------------------------
 
+# A widget value can only be changed before the widget is created in the run
+if st.session_state.pop(_CLEAR_URLS, False):
+    st.session_state[_URLS] = ""
+
 url_input = st.text_area(
     t["url_input_label"],
     placeholder=t["url_input_placeholder"],
     height=110,
+    key=_URLS,
 )
 
 col_dl, col_info, col_fmt, col_clr = st.columns([3, 2, 2, 1])
@@ -65,10 +74,12 @@ with col_clr:
 st.divider()
 
 # ---------------------------------------------------------------------------
-# Clear
+# Clear: URLs and Information / Formats results
 # ---------------------------------------------------------------------------
 
 if btn_clear:
+    st.session_state[_CLEAR_URLS] = True
+    clear_lookup()
     st.rerun()
 
 # ---------------------------------------------------------------------------
@@ -82,20 +93,18 @@ if btn_download or btn_info or btn_formats:
         st.warning(t["warn_no_url"])
     elif btn_download:
         # Downloads run in background threads: the page stays responsive
-        jobs, batch_dir = get_manager().submit(urls, cfg)
-        st.toast(t["jobs_queued"].format(n=len(jobs)))
-        if batch_dir:
-            st.toast(t["batch_folder_info"].format(name=batch_dir))
+        start_downloads(urls, cfg, t)
+        st.session_state[_CLEAR_URLS] = True
+        st.rerun()
     else:
-        for url in urls:
-            if btn_info:
-                render_info(url, cfg)
-            else:
-                render_formats(url, cfg)
+        start_lookup("info" if btn_info else "formats", urls, cfg)
+
+# Last Information / Formats results, kept until 🗑️ or the next click
+render_lookup(cfg)
 
 # ---------------------------------------------------------------------------
 # Download queue + history
 # ---------------------------------------------------------------------------
 
-render_jobs()
-render_history()
+render_jobs(cfg)
+render_history(cfg)

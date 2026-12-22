@@ -5,32 +5,35 @@ from datetime import datetime
 
 import streamlit as st
 
+from ..config import DownloadConfig
 from ..downloader import AGE_RESTRICTED, COOKIES_FAILED
 from ..jobs import DONE, DOWNLOADING, ERROR_YTDLP_MISSING, FAILED, PARTIAL, PREPARING, Job
 from ..utils import open_folder
+from .actions import render_relaunch
 from .i18n import get_t
 from .state import get_manager
 
 
-def render_jobs() -> None:
+def render_jobs(cfg: DownloadConfig) -> None:
     """
     Render the download queue. While jobs are active the panel refreshes
     itself every second (fragment) without rerunning the whole page.
+    *cfg* is the current sidebar configuration (used by "Relaunch").
     """
     if get_manager().has_active():
-        _jobs_live()
+        _jobs_live(cfg)
     else:
-        _jobs_panel()
+        _jobs_panel(cfg)
 
 
 @st.fragment(run_every=1.0)
-def _jobs_live() -> None:
-    _jobs_panel()
+def _jobs_live(cfg: DownloadConfig) -> None:
+    _jobs_panel(cfg)
     if not get_manager().has_active():
         st.rerun()  # full rerun: refresh the history and stop polling
 
 
-def _jobs_panel() -> None:
+def _jobs_panel(cfg: DownloadConfig) -> None:
     manager = get_manager()
     jobs = manager.jobs()
     if not jobs:
@@ -45,10 +48,10 @@ def _jobs_panel() -> None:
             st.rerun()
 
     for job in jobs:
-        _render_job(job, t)
+        _render_job(job, cfg, t)
 
 
-def render_error_hints(kinds: set[str], use_cookies: bool, browser: str, t: dict) -> None:
+def render_error_hints(kinds: set[str] | list[str], use_cookies: bool, browser: str, t: dict) -> None:
     """Explain errors the user can fix (age restriction, unreadable browser cookies)."""
     if COOKIES_FAILED in kinds:
         st.error(t["cookies_failed_hint"].format(browser=browser.capitalize()))
@@ -57,7 +60,40 @@ def render_error_hints(kinds: set[str], use_cookies: bool, browser: str, t: dict
         st.info(t[key].format(browser=browser.capitalize()))
 
 
-def _render_job(job: Job, t: dict) -> None:
+def render_outcome(status: str, summary: dict, cfg: DownloadConfig, key: str, t: dict) -> None:
+    """
+    Playlist counters, error message, fix hints and error list of a job, from
+    :meth:`Job.summary` (live in the queue, or as saved in the history).
+    """
+    playlist = summary.get("playlist")
+    errors = summary.get("errors") or []
+    if playlist and (playlist["ok"] + playlist["skipped"] + playlist["unavailable"] + playlist["failed"]):
+        st.caption(t["playlist_counts"].format(
+            ok=playlist["ok"], skipped=playlist["skipped"],
+            unavailable=playlist["unavailable"], failed=playlist["failed"],
+        ))
+    if playlist and playlist["rate_limited"]:
+        st.warning(t["playlist_rate_limited"])
+
+    error = summary.get("error")
+    if error == ERROR_YTDLP_MISSING:
+        st.error(t["ytdlp_missing_err"])
+    elif error:
+        st.error(t["process_error"].format(error=error))
+    elif status == FAILED:
+        st.error(t["dl_error"].format(code=summary.get("returncode")))
+        if errors and not playlist:
+            st.code(errors[-1], language="text")
+    elif status == PARTIAL and not (playlist and playlist["rate_limited"]):
+        st.warning(t["playlist_partial"])
+    render_error_hints(summary.get("error_kinds") or [], cfg.use_cookies, cfg.cookies_browser, t)
+
+    if playlist and errors:
+        with st.expander(t["playlist_errors_expander"].format(n=len(errors)), key=key):
+            st.code("\n".join(errors), language="text")
+
+
+def _render_job(job: Job, cfg: DownloadConfig, t: dict) -> None:
     manager = get_manager()
     with st.container(border=True, key=f"job_{job.id}"):
         col_main, col_btn = st.columns([5, 1])
@@ -73,9 +109,11 @@ def _render_job(job: Job, t: dict) -> None:
                 if st.button(t["job_cancel_btn"], key=f"cancel_{job.id}", width="stretch"):
                     manager.cancel(job.id)
                     st.rerun()
-            elif job.status in (DONE, PARTIAL) and os.path.isdir(job.output_dir):
-                if st.button(t["open_folder_btn"], key=f"jobopen_{job.id}", help=job.output_dir, width="stretch"):
-                    open_folder(job.output_dir)
+            else:
+                if job.status in (DONE, PARTIAL) and os.path.isdir(job.output_dir):
+                    if st.button(t["open_folder_btn"], key=f"jobopen_{job.id}", help=job.output_dir, width="stretch"):
+                        open_folder(job.output_dir)
+                render_relaunch(job.url, job.cfg, cfg, job.error_kinds, f"jobrelaunch_{job.id}", t)
 
         playlist = job.playlist
         if job.status == PREPARING and job.waiting_slot:
@@ -102,30 +140,7 @@ def _render_job(job: Job, t: dict) -> None:
             if job.log:
                 st.caption(job.log[-1][:200])
 
-        if playlist is not None and playlist.finished:
-            st.caption(t["playlist_counts"].format(
-                ok=playlist.ok, skipped=playlist.skipped,
-                unavailable=playlist.unavailable, failed=playlist.failed,
-            ))
-        if playlist is not None and playlist.rate_limited:
-            st.warning(t["playlist_rate_limited"])
-
-        if job.error == ERROR_YTDLP_MISSING:
-            st.error(t["ytdlp_missing_err"])
-        elif job.error:
-            st.error(t["process_error"].format(error=job.error))
-        elif job.status == FAILED:
-            st.error(t["dl_error"].format(code=job.returncode))
-        elif job.status == PARTIAL and not playlist.rate_limited:
-            st.warning(t["playlist_partial"])
-        render_error_hints(job.error_kinds, job.cfg.use_cookies, job.cfg.cookies_browser, t)
-
-        if playlist is not None and playlist.errors:
-            with st.expander(
-                t["playlist_errors_expander"].format(n=len(playlist.errors)),
-                key=f"joberrors_{job.id}",
-            ):
-                st.code("\n".join(playlist.errors), language="text")
+        render_outcome(job.status, job.summary(), job.cfg, f"joberrors_{job.id}", t)
 
         if job.cmd or job.log:
             with st.expander(t["job_log_expander"], key=f"joblog_{job.id}"):

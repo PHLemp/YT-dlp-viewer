@@ -17,7 +17,7 @@ STRINGS: dict[str, str] = {
     "btn_download":   "⬇️ Descargar",
     "btn_info":       "ℹ️ Información",
     "btn_formats":    "📋 Formatos disponibles",
-    "btn_clear_help": "Limpiar salida",
+    "btn_clear_help": "Borrar las URL y los resultados mostrados",
     "warn_no_url":    "⚠️ Por favor, introduce al menos una URL.",
     # -------------------------------------------------------------------------
     # Sidebar
@@ -91,6 +91,7 @@ STRINGS: dict[str, str] = {
     # Info view
     # -------------------------------------------------------------------------
     "spinner_info":       "Obteniendo información…",
+    "lookup_outdated":    "Los ajustes han cambiado desde esta consulta: vuelve a pulsar el botón para actualizar.",
     "info_error":         "❌ No se pudo obtener información. Comprueba la URL.",
     "info_title":         "Título",
     "info_uploader":      "Subidor",
@@ -106,11 +107,18 @@ STRINGS: dict[str, str] = {
     "fmt_col_res":        "Resolución",
     "fmt_col_size":       "Tamaño (MB)",
     "info_formats_error": "❌ Error (código de retorno: {code})",
+    "info_playlist_badge":   "📃 Lista de reproducción — {n} elemento(s)",
+    "info_playlist_download_hint": "Se descargará toda la lista, en una subcarpeta con su nombre.",
+    "info_playlist_no_playlist_hint": "«Vídeo individual» está activado, pero este enlace solo apunta a una lista: se descargarán todos sus vídeos.",
+    "info_total_duration":   "Duración total",
+    "info_playlist_entries": "Contenido de la lista ({n})",
+    "info_playlist_unreadable": "⚠️ Este enlace contiene una lista a la que YouTube no da acceso (privada, eliminada o no encontrada): solo se descargará este vídeo.",
+    "info_playlist_unreadable_cookies": "Si es una lista privada de tu cuenta, marca «🍪 Usar las cookies del navegador».",
     # -------------------------------------------------------------------------
     # History view
     # -------------------------------------------------------------------------
     "history_header":      "📜 Historial",
-    "history_count":       "{n} entrada(s) — guardado en `history.json`",
+    "history_count":       "{n} entrada(s)",
     "history_empty":       "No hay descargas aún.",
     "history_clear_btn":   "Borrar todo",
     "history_url":         "URL",
@@ -170,4 +178,22 @@ STRINGS: dict[str, str] = {
     "age_restricted_hint":    "🔞 Vídeo con restricción de edad: YouTube exige iniciar sesión. Marca «Usar las cookies del navegador» en la barra lateral (con la sesión de YouTube iniciada en {browser}) y vuelve a intentarlo.",
     "age_restricted_cookies_hint": "🔞 Vídeo con restricción de edad, rechazado pese a las cookies de {browser}. Comprueba que tienes la sesión de YouTube iniciada en {browser} con una cuenta de adulto y vuelve a intentarlo.",
     "process_error":          "Error: {error}",
+    # -------------------------------------------------------------------------
+    # History, relaunch & URL submission
+    # -------------------------------------------------------------------------
+    "history_clear_confirm":      "¿Eliminar definitivamente las {n} entradas del historial?",
+    "history_clear_confirm_btn":  "🗑️ Confirmar la eliminación",
+    "history_filter_label":       "Filtrar por estado",
+    "history_filter_all":         "Todos",
+    "history_more_btn":           "Mostrar más ({n} restante(s))",
+    "relaunch_btn":               "🔁 Relanzar",
+    "relaunch_same_btn":          "Mismos ajustes",
+    "relaunch_current_btn":       "Ajustes actuales",
+    "relaunch_no_change":         "Idénticos a los ajustes originales.",
+    "relaunch_no_saved":          "Los ajustes originales no se guardaron para esta entrada.",
+    "relaunch_no_cookies":        "sin cookies",
+    "relaunch_cookies_hint":      "🔞 Este vídeo requiere cookies: marca «🍪 Usar las cookies del navegador» en la barra lateral antes de relanzar.",
+    "value_on":                   "sí",
+    "value_off":                  "no",
+    "urls_duplicate":             "{n} URL ya en la cola, ignorada(s).",
 }

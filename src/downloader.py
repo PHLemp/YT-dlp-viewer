@@ -43,6 +43,8 @@ _THROTTLED_RE = re.compile(
 _SLOWDOWN_RE = re.compile(_THROTTLED_RE.pattern + r"|timed out", re.IGNORECASE)
 # Wait imposed by YouTube until the pre-roll ad would have finished (yt-dlp "available_at").
 _SITE_WAIT_RE = re.compile(r"^\[download\] Sleeping (\d+(?:\.\d+)?) seconds as required by the site")
+# The URL names a playlist yt-dlp cannot read (private, deleted…): it falls back to the video.
+_PLAYLIST_UNREADABLE_RE = re.compile(r"Unable to recognize playlist\. Downloading just video")
 _ERROR_ID_RE = re.compile(r"^ERROR: \[([\w]+)\] ([\w-]+): ")
 # Permanent unavailability (deleted, private, terminated account): worth archiving.
 _UNAVAILABLE_RE = re.compile(
@@ -85,6 +87,7 @@ class DownloadPlan:
     playlist_name: str = ""
     playlist_count: int = 0
     archive: str = ""                  # download archive of a playlist
+    legacy_archive: str = ""           # pre-quality archive name, adopted by the job when *archive* is missing
     # Fast download: builds the command of one chunk -> (pace, --playlist-items selection)
     chunk_cmd: Callable[[str, str], list[str]] | None = None
     pending: tuple[int, ...] = ()      # fast download: playlist indices not in the archive yet
@@ -231,9 +234,16 @@ def build_download_cmd(url: str, cfg: DownloadConfig, extra_args: Sequence[str] 
 
 def archive_path(cfg: DownloadConfig) -> str:
     """
-    Download archive of a playlist folder. One file per mode/extension so that
-    downloading the same playlist in another format is not skipped.
+    Download archive of a playlist folder. One file per mode/quality/extension
+    so that downloading the same playlist in another format or quality is not
+    skipped.
     """
+    quality = cfg.audio_quality if cfg.is_audio else cfg.quality
+    return os.path.join(cfg.output_dir, f".yt-dlp-archive-{cfg.mode}-{quality}-{cfg.final_ext}.txt")
+
+
+def legacy_archive_path(cfg: DownloadConfig) -> str:
+    """Archive name used before the quality was part of it (per mode/extension only)."""
     return os.path.join(cfg.output_dir, f".yt-dlp-archive-{cfg.mode}-{cfg.final_ext}.txt")
 
 
@@ -269,6 +279,18 @@ def playlist_args(cfg: DownloadConfig, pace: str = SLOW, items: str = "") -> lis
 
 def list_formats_cmd(url: str, cfg: DownloadConfig | None = None) -> list[str]:
     return ytdlp_cmd("--list-formats", "--no-playlist", *auth_args(cfg), url)
+
+
+def list_formats(url: str, cfg: DownloadConfig | None = None) -> tuple[int, str]:
+    """Run :func:`list_formats_cmd`. Returns ``(returncode, stdout + stderr)``."""
+    try:
+        result = subprocess.run(
+            list_formats_cmd(url, cfg), capture_output=True, text=True, timeout=180,
+            encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, str(exc)
+    return result.returncode, "\n".join(part.strip() for part in (result.stdout, result.stderr) if part.strip())
 
 
 def read_archive(path: str) -> set[str]:
@@ -462,20 +484,32 @@ class PlaylistProgress:
 
 def fetch_video_info(url: str, cfg: DownloadConfig | None = None) -> tuple[dict | None, str]:
     """
-    Fetch video metadata via ``yt-dlp --dump-json``.
+    Fetch the metadata of *url* via ``yt-dlp --dump-single-json --flat-playlist``.
+
+    A video gives its full metadata. A playlist (one that the download would
+    treat as such) gives ``_type == "playlist"`` with flat ``entries``: the
+    items are listed without extracting each video, so it stays fast. When the
+    URL names a playlist that yt-dlp cannot read (private, deleted…), it falls
+    back to the video and ``playlist_unreadable`` is set.
 
     Returns:
         (info dict or None, error message — empty on success)
     """
+    args = ["--dump-single-json", "--flat-playlist"]
+    if cfg is None or cfg.no_playlist:
+        args.append("--no-playlist")
     try:
-        result = _run(["--dump-json", "--no-playlist", *auth_args(cfg), url], timeout=60)
+        result = _run([*args, *auth_args(cfg), url], timeout=180)
     except (OSError, subprocess.SubprocessError) as exc:
         return None, str(exc)
     if result.returncode == 0 and result.stdout.strip():
         try:
-            return json.loads(result.stdout.strip().splitlines()[-1]), ""
+            info = json.loads(result.stdout.strip().splitlines()[-1])
         except json.JSONDecodeError as exc:
             return None, str(exc)
+        if _PLAYLIST_UNREADABLE_RE.search(result.stderr):
+            info["playlist_unreadable"] = True
+        return info, ""
     return None, _error_tail(result.stderr)
 
 
@@ -523,17 +557,19 @@ def prepare_download(url: str, cfg: DownloadConfig) -> DownloadPlan:
             tpl = default_template(out_dir, "%(playlist_index)s - %(title)s.%(ext)s")
             plan_cfg = replace(cfg, output_dir=out_dir, output_tpl=tpl)
             count = playlist.get("playlist_count") or len(playlist.get("entries") or [])
-            archive = archive_path(plan_cfg)
+            archive, legacy = archive_path(plan_cfg), legacy_archive_path(plan_cfg)
             chunk_cmd, pending = None, ()
             if cfg.fast_download and count:
-                pending = pending_indices(playlist.get("entries") or [], count, read_archive(archive))
+                # The job adopts the legacy archive before running yt-dlp
+                known = read_archive(archive if os.path.exists(archive) else legacy)
+                pending = pending_indices(playlist.get("entries") or [], count, known)
 
                 def chunk_cmd(pace: str, items: str) -> list[str]:
                     return build_download_cmd(url, plan_cfg, playlist_args(plan_cfg, pace, items))
             return DownloadPlan(
                 build_download_cmd(url, plan_cfg, playlist_args(plan_cfg)),
                 name, out_dir, playlist_name=name, playlist_count=count,
-                archive=archive, chunk_cmd=chunk_cmd, pending=pending,
+                archive=archive, legacy_archive=legacy, chunk_cmd=chunk_cmd, pending=pending,
             )
 
     probe = probe_info(url, cfg)

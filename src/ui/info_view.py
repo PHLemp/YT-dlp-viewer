@@ -1,41 +1,103 @@
-"""Info view: media info card and format listing for a single URL."""
+"""Info view: Information / Formats lookups and their display.
+
+A lookup runs in a background thread started by the button click and its
+results are kept in the session. Reruns (end of a download, sidebar change, a
+browser reconnecting…) only display or wait for it: they never start a new
+request. Reading Chromium cookies with the yt-dlp-ChromeCookieUnlock plugin
+restarts the browser's network process, so the page reconnects during the
+request; restarting it on that rerun would loop forever.
+"""
+
+import threading
+import time
 
 import streamlit as st
 
 from ..config import DownloadConfig
-from ..downloader import classify_error, fetch_video_info, list_formats_cmd
-from . import stream_process
+from ..downloader import classify_error, fetch_video_info, list_formats, list_formats_cmd
 from ..utils import format_duration
 from .download_view import render_error_hints
 from .i18n import get_t
 
+_LOOKUP = "_lookup"
 
-def render_info(url: str, cfg: DownloadConfig) -> None:
+
+def result_settings(kind: str, cfg: DownloadConfig) -> tuple:
+    """Settings that change what Information ("info") or Formats ("formats") returns."""
+    cookies = (cfg.use_cookies, cfg.cookies_browser if cfg.use_cookies else "")
+    return (cfg.no_playlist, *cookies) if kind == "info" else cookies
+
+
+def start_lookup(kind: str, urls: list[str], cfg: DownloadConfig) -> None:
+    """Start Information ("info") or Formats ("formats") for *urls* in the background."""
+    lookup = {"kind": kind, "urls": urls, "cfg": cfg, "items": {}}
+
+    def work() -> None:
+        fetch = fetch_video_info if kind == "info" else list_formats
+        for url in urls:
+            try:
+                lookup["items"][url] = fetch(url, cfg)
+            except Exception as exc:  # keep the other URLs going; shown as an error
+                lookup["items"][url] = (None, str(exc)) if kind == "info" else (1, str(exc))
+
+    lookup["thread"] = threading.Thread(target=work, name="ytdlp-lookup", daemon=True)
+    lookup["thread"].start()
+    st.session_state[_LOOKUP] = lookup
+
+
+def clear_lookup() -> None:
+    st.session_state.pop(_LOOKUP, None)
+
+
+def render_lookup(cfg: DownloadConfig) -> None:
+    """Show the last lookup, waiting for the URLs still being fetched. *cfg* is the current sidebar config."""
+    lookup = st.session_state.get(_LOOKUP)
+    if not lookup:
+        return
+    t = get_t()
+    kind, items = lookup["kind"], lookup["items"]
+    if result_settings(kind, lookup["cfg"]) != result_settings(kind, cfg):
+        st.info(t["lookup_outdated"])
+    render = render_info if kind == "info" else render_formats
+    for url in lookup["urls"]:
+        st.subheader(f"{'ℹ️' if kind == 'info' else '📋'} {url[:90]}")
+        if url not in items:
+            with st.spinner(t["spinner_info"]):
+                while url not in items and lookup["thread"].is_alive():
+                    time.sleep(0.1)
+        if url in items:
+            render(url, lookup["cfg"], items[url])
+
+
+def render_info(url: str, cfg: DownloadConfig, data: tuple[dict | None, str]) -> None:
     """
-    Fetch and display video metadata (thumbnail, title, stats, formats…)
-    for a single *url*.
+    Display the metadata of *url*: video card, or playlist card.
 
     Args:
-        url: The media URL to inspect.
-        cfg: Configuration produced by :func:`src.ui.sidebar.render_sidebar`.
+        url: The media URL.
+        cfg: Configuration the lookup was made with.
+        data: ``(info, error)`` from :func:`src.downloader.fetch_video_info`.
     """
     t = get_t()
-    st.subheader(f"ℹ️ {url[:90]}")
-    out_ph = st.empty()
-
-    with st.spinner(t["spinner_info"]):
-        info, error = fetch_video_info(url, cfg)
+    info, error = data
 
     if not info:
-        with out_ph.container():
-            st.error(t["info_error"])
-            if error:
-                st.code(error, language="text")
-                kinds = {k for k in map(classify_error, error.splitlines()) if k}
-                render_error_hints(kinds, cfg.use_cookies, cfg.cookies_browser, t)
+        st.error(t["info_error"])
+        if error:
+            st.code(error, language="text")
+            kinds = {k for k in map(classify_error, error.splitlines()) if k}
+            render_error_hints(kinds, cfg.use_cookies, cfg.cookies_browser, t)
         return
 
-    out_ph.empty()
+    if info.get("_type") == "playlist":
+        _render_playlist(info, cfg, t)
+        return
+    if info.get("playlist_unreadable"):
+        hint = t["info_playlist_unreadable"]
+        if not cfg.use_cookies:
+            hint += " " + t["info_playlist_unreadable_cookies"]
+        st.warning(hint)
+
     col_thumb, col_meta = st.columns([2, 3])
 
     with col_thumb:
@@ -101,23 +163,69 @@ def render_info(url: str, cfg: DownloadConfig) -> None:
             st.dataframe(rows, width="stretch")
 
 
-def render_formats(url: str, cfg: DownloadConfig) -> None:
+def _render_playlist(info: dict, cfg: DownloadConfig, t: dict) -> None:
+    """Playlist card: summary, then the list of its items (flat metadata, no per-video request)."""
+    entries = [e for e in info.get("entries") or [] if isinstance(e, dict)]
+    count = info.get("playlist_count") or len(entries)
+    st.markdown(f"#### {t['info_playlist_badge'].format(n=count)}")
+    st.caption(t["info_playlist_no_playlist_hint"] if cfg.no_playlist else t["info_playlist_download_hint"])
+
+    col_thumb, col_meta = st.columns([2, 3])
+    with col_thumb:
+        thumbs = info.get("thumbnails") or next((e.get("thumbnails") for e in entries if e.get("thumbnails")), None)
+        if thumbs and thumbs[-1].get("url"):
+            st.image(thumbs[-1]["url"], width="stretch")
+
+    with col_meta:
+        st.markdown(f"**{t['info_title']} :** {info.get('title') or 'N/A'}")
+        uploader = info.get("uploader") or info.get("channel")
+        if uploader:
+            st.markdown(f"**{t['info_uploader']} :** {uploader}")
+        durations = [e.get("duration") for e in entries]
+        if entries and all(durations):
+            st.markdown(f"**{t['info_total_duration']} :** {format_duration(int(sum(durations)))}")
+        st.markdown(f"**{t['info_site']} :** {info.get('extractor_key', 'N/A')}")
+        st.markdown(f"**{t['info_id']} :** `{info.get('id', 'N/A')}`")
+        webpage = info.get("webpage_url")
+        if webpage:
+            st.markdown(f"**{t['info_link']} :** [{webpage[:60]}]({webpage})")
+
+    desc = (info.get("description") or "").strip()
+    if desc:
+        with st.expander(t["info_description"]):
+            st.text(desc[:3000] + ("…" if len(desc) > 3000 else ""))
+
+    if entries:
+        with st.expander(t["info_playlist_entries"].format(n=len(entries))):
+            rows = [
+                {
+                    "#": index,
+                    t["info_title"]: e.get("title") or e.get("url") or e.get("id", ""),
+                    t["info_duration"]: format_duration(int(e["duration"])) if e.get("duration") else "",
+                    t["info_link"]: e.get("url") or "",
+                }
+                for index, e in enumerate(entries, start=1)
+            ]
+            st.dataframe(
+                rows, width="stretch", hide_index=True,
+                column_config={t["info_link"]: st.column_config.LinkColumn()},
+            )
+
+
+def render_formats(url: str, cfg: DownloadConfig, data: tuple[int, str]) -> None:
     """
-    Run ``yt-dlp --list-formats`` and stream the raw output for *url*.
+    Display the raw ``yt-dlp --list-formats`` output of *url*.
 
     Args:
         url: The media URL.
-        cfg: Configuration produced by :func:`src.ui.sidebar.render_sidebar`.
+        cfg: Configuration the lookup was made with.
+        data: ``(returncode, output)`` from :func:`src.downloader.list_formats`.
     """
     t = get_t()
-    st.subheader(f"📋 {url[:90]}")
-    out_ph = st.empty()
-
-    cmd = list_formats_cmd(url, cfg)
-
+    returncode, output = data
     with st.expander(t["expander_cmd"], expanded=False):
-        st.code(" ".join(cmd), language="bash")
-
-    returncode, _ = stream_process(cmd, out_ph)
+        st.code(" ".join(list_formats_cmd(url, cfg)), language="bash")
+    if output:
+        st.code(output, language="text")
     if returncode != 0:
         st.error(t["info_formats_error"].format(code=returncode))

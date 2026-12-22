@@ -40,7 +40,7 @@ manager = SimpleNamespace(
 @st.fragment(run_every=1.0)
 def show_jobs():
     with patch("src.ui.download_view.get_manager", return_value=manager):
-        download_view._jobs_panel()
+        download_view._jobs_panel(DownloadConfig())
 
 show_jobs()
 """

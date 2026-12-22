@@ -36,17 +36,24 @@ YT-dlp-viewer/
 │   ├── settings.py            # load_settings() / save_settings()
 │   ├── utils.py               # sanitize_dirname, open_folder, format_duration
 │   └── ui/                    # Streamlit rendering only
-│       ├── __init__.py        # stream_process() — live subprocess output (Formats action)
+│       ├── __init__.py
 │       ├── state.py           # Process-wide singletons (st.cache_resource) + cached yt-dlp version
 │       ├── sidebar.py         # render_sidebar() → DownloadConfig; yt-dlp/FFmpeg section
-│       ├── download_view.py   # render_jobs() — live download queue (st.fragment)
-│       ├── info_view.py       # render_info(url, cfg) + render_formats(url, cfg)
-│       ├── history_view.py    # render_history()
+│       ├── download_view.py   # render_jobs(cfg) — live download queue (st.fragment) + render_outcome()
+│       ├── info_view.py       # start_lookup() / render_lookup() — Info & Formats in a background thread
+│       ├── history_view.py    # render_history(cfg) — filter, pagination, saved outcome
+│       ├── actions.py         # start_downloads() (dedupe) + "Relaunch" menu + toasts kept across st.rerun()
 │       └── i18n/              # Translations (see Internationalisation)
 │
 └── tests/                     # pytest suite (no network, no real yt-dlp)
+    ├── test_app.py
+    ├── test_config.py
+    ├── test_download_view.py
     ├── test_downloader.py
     ├── test_history.py
+    ├── test_history_view.py
+    ├── test_i18n.py
+    ├── test_info_view.py
     ├── test_jobs.py
     └── test_pacing.py
 ```
@@ -57,7 +64,7 @@ YT-dlp-viewer/
 
 - **`app.py`** is thin: it renders the sidebar, the URL input and the buttons, then delegates.
   - **Download**: `get_manager().submit(urls, cfg)`. It returns immediately and the page stays responsive.
-  - **Info** and **Formats**: run synchronously, since they are short.
+  - **Info** and **Formats**: `start_lookup()` runs them in a background thread, started only by the button click; results are kept in the session until 🗑️ or the next click. Every rerun only displays them, or waits for those still running: it never starts a request. This matters with Chromium cookies: the `yt-dlp-ChromeCookieUnlock` plugin restarts the browser's network process, so the page reconnects (and reruns) in the middle of the request. Changing a setting that affects the result (`result_settings()`: « single video », cookies) only shows a notice to click again.
 - **`src/`** (outside `ui/`) contains all logic and is unit-tested without Streamlit.
 - **`src/ui/`** only renders. Shared state lives in process-wide singletons (`src/ui/state.py`):
   - `get_history_store()` → `HistoryStore`
@@ -104,6 +111,8 @@ Notes:
 - **Missing binary**: the job fails with `error="ytdlp_missing"`, which is translated in the UI.
 - **Live UI**: `render_jobs()` is an `@st.fragment(run_every=1s)` while jobs are active. When the last job ends, it triggers a full rerun to refresh the history.
 - **Clearing finished jobs**: `clear_finished()` removes them from the panel. The history keeps them.
+- **Submitting**: `start_downloads()` skips duplicate URLs and URLs already queued or downloading, then clears the URL field.
+- **Relaunch** (finished job or history entry): a menu offers the original settings (`Job.cfg`, or `config` in the history entry) or the current sidebar settings, listing only the settings that differ (`changed_fields()` in `src/config.py`).
 
 ### Playlists
 
@@ -111,7 +120,7 @@ Long playlists (100+ items) are paced and resumable, to limit YouTube rate limit
 
 - **Pacing** (`playlist_args()`, values in `src/constants.py` → `PLAYLIST_*`): random pause between items (`--sleep-interval` / `--max-sleep-interval`), pause between requests (`--sleep-requests`), exponential backoff on retries (`--retry-sleep`), more `--extractor-retries`.
 - **One playlist at a time** (`MAX_CONCURRENT_PLAYLISTS`): a second playlist waits in *preparing* (`Job.waiting_slot`) and can still be cancelled.
-- **Resume**: `--download-archive <playlist folder>/.yt-dlp-archive-<mode>-<ext>.txt`. yt-dlp records an item only once it is downloaded **and** post-processed, so relaunching the same URL skips finished items without contacting YouTube. `--force-overwrites` redoes any file that is not in the archive (for example one interrupted during conversion). The archive is per mode and extension, so the same playlist in another format is not skipped.
+- **Resume**: `--download-archive <playlist folder>/.yt-dlp-archive-<mode>-<quality>-<ext>.txt`. yt-dlp records an item only once it is downloaded **and** post-processed, so relaunching the same URL skips finished items without contacting YouTube. `--force-overwrites` redoes any file that is not in the archive (for example one interrupted during conversion). The archive is per mode, quality and extension, so the same playlist in another format or quality is downloaded again. An older `.yt-dlp-archive-<mode>-<ext>.txt` is copied to the new name before the first run (`DownloadManager._adopt_legacy_archive()`), so playlists started before this change still resume.
 - **Progress**: `PlaylistProgress` (`src/downloader.py`) is fed every output line. It tracks item X/N, the current title, and the downloaded / already present / unavailable / failed counters plus the error lines. The UI shows an overall bar and a bar for the current item.
 - **Unavailable videos**: an `ERROR: [youtube] <id>: …` line meaning the video is permanently gone (deleted, private, terminated account — `unavailable_archive_id()`) counts as *unavailable*, not *failed*. Once yt-dlp exits, `DownloadManager._record_unavailable()` appends `youtube <id>` to the playlist archive (yt-dlp reads the archive only at startup), so relaunches skip it. Temporary or fixable errors are never archived: "try again later", geo-blocking, age restriction, members-only. A playlist whose only errors are unavailable videos ends as ✅ even though yt-dlp exits with code 1.
 - **Rate-limit stop**: after `PLAYLIST_RATE_LIMIT_ABORT` (3) consecutive items fail with a throttling error (HTTP 429, bot check, captcha, or "This content isn't available, try again later", which is YouTube's hourly quota), the process is killed (`rate_limited`), because continuing only extends the block. The UI tells the user to wait and relaunch.
@@ -142,7 +151,7 @@ All functions are pure apart from the yt-dlp subprocess calls. None of them crea
 | `pending_indices(entries, count, archived)` / `items_spec(indices)` | Fast download: playlist indices not in the archive, and their `--playlist-items` selection |
 | `read_archive(path)` | Entries of a download archive |
 | `parse_site_wait(line)` | Seconds of a wait imposed by YouTube (pre-roll ad) |
-| `fetch_video_info(url, cfg=None)` → `(info, error)` | `--dump-json` metadata, or an error message |
+| `fetch_video_info(url, cfg=None)` → `(info, error)` | `--dump-single-json --flat-playlist` metadata: a video, or a playlist (`_type == "playlist"`, flat `entries`, no per-video request) unless `no_playlist` is on; `playlist_unreadable` is set when yt-dlp falls back to the video because the playlist is private or gone; or an error message |
 | `auth_args(cfg)` | `--cookies-from-browser <browser>` when `use_cookies` is on, otherwise nothing. Added to every yt-dlp call (probe, playlist info, download, info, formats) |
 | `classify_error(line)` | `age_restricted` / `cookies_failed` for `ERROR` lines that get a translated hint in the UI (`Job.error_kinds`) |
 | `prepare_download(url, cfg)` → `DownloadPlan` | Probe + output path resolution |
@@ -212,11 +221,14 @@ The file holds a JSON array, oldest entry first:
   "format":     "mp4 | mp3 | ...",
   "status":     "✅ | ⚠️ | ❌ | ⏹️",
   "output":     "tail of the yt-dlp log",
-  "output_dir": "absolute path to the download folder"
+  "output_dir": "absolute path to the download folder",
+  "summary":    {"returncode": 1, "error": "", "error_kinds": ["age_restricted"], "errors": ["ERROR: ..."],
+                 "playlist": {"total": 8, "ok": 5, "skipped": 1, "unavailable": 0, "failed": 2, "rate_limited": false}},
+  "config":     {"output_dir": "...", "mode": "video", "quality": "best", "...": "DownloadConfig.to_dict()"}
 }
 ```
 
-`⚠️` means a playlist completed with some failed items. `⏹️` means cancelled.
+`⚠️` means a playlist completed with some failed items. `⏹️` means cancelled. `summary` (`Job.summary()`) and `config` let the history show the outcome and relaunch with the original settings; `playlist` is present only for playlists. Entries written before these fields existed have neither and only show their log.
 
 `HistoryStore` behaviour:
 
@@ -254,8 +266,9 @@ The tests mock yt-dlp, so they need neither network access nor the binary. They 
 - command building
 - progress parsing, including playlist item tracking and rate-limit detection
 - history: rotation, corrupt-file backup, truncation
-- the job manager: success, batch, cancel, missing binary, partial playlist, rate-limit stop, archiving of unavailable videos, fast download (archived items skipped up front, switch to calm pace on 429, hourly guard)
+- the job manager: success, batch, cancel, missing binary, partial playlist, rate-limit stop, archiving of unavailable videos, fast download (archived items skipped up front, switch to calm pace on 429, hourly guard), outcome and settings saved in the history, adoption of a legacy archive
 - the adaptive pacer: burst/calm alternation, cooldown and recovery, permanent calm after repeated slowdowns
+- the UI (Streamlit `AppTest`): panels keep their open state while the queue refreshes, history outcome/filter/pagination/clear confirmation, relaunch, URL submission (duplicates, cleared field)
 
 ---
 
@@ -295,7 +308,7 @@ Install: `.\.venv\Scripts\pip install -r requirements.txt`
 
 The UI is fully translated into **Français, English, Español, 中文简体, Deutsch, Nederlands, Русский**.
 
-Translation strings live in `src/ui/i18n/<code>.py`. Each file exports a single `STRINGS: dict[str, str]` of 134 keys. `fr.py` is the reference: every key defined there must exist in every other file. User-facing errors (for example a missing binary) are translated keys too, never hard-coded strings.
+Translation strings live in `src/ui/i18n/<code>.py`. Each file exports a single `STRINGS: dict[str, str]` of 157 keys. `fr.py` is the reference: every key defined there must exist in every other file. User-facing errors (for example a missing binary) are translated keys too, never hard-coded strings.
 
 ### Adding a new language
 

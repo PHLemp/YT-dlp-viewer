@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 from src.config import DownloadConfig
@@ -6,8 +7,10 @@ from src.downloader import (
     COOKIES_FAILED,
     PlaylistProgress,
     ProbeResult,
+    archive_path,
     build_download_cmd,
     classify_error,
+    legacy_archive_path,
     list_formats_cmd,
     parse_progress,
     parse_site_wait,
@@ -140,9 +143,17 @@ def test_playlist_args_use_per_format_archive_and_are_placed_before_url(tmp_path
     cfg = DownloadConfig(output_dir=str(tmp_path), mode="audio", audio_format="aac")
     cmd = build_download_cmd("https://example.com/pl", cfg, playlist_args(cfg))
     archive = cmd[cmd.index("--download-archive") + 1]
-    assert archive == str(tmp_path / ".yt-dlp-archive-audio-m4a.txt")
+    assert archive == str(tmp_path / ".yt-dlp-archive-audio-0-m4a.txt")
     assert "--force-overwrites" in cmd and "--sleep-interval" in cmd
     assert cmd[-1] == "https://example.com/pl"
+
+
+def test_archive_depends_on_quality_so_a_better_quality_is_downloaded_again(tmp_path):
+    video = DownloadConfig(output_dir=str(tmp_path), quality="720p")
+    assert archive_path(video) != archive_path(replace(video, quality="best"))
+    audio = DownloadConfig(output_dir=str(tmp_path), mode="audio", audio_quality="128K")
+    assert archive_path(audio) != archive_path(replace(audio, audio_quality="0"))
+    assert legacy_archive_path(video) == str(tmp_path / ".yt-dlp-archive-video-mp4.txt")
 
 
 def _feed(progress: PlaylistProgress, *lines: str) -> None:

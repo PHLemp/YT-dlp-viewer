@@ -17,7 +17,7 @@ STRINGS: dict[str, str] = {
     "btn_download":   "⬇️ Herunterladen",
     "btn_info":       "ℹ️ Informationen",
     "btn_formats":    "📋 Verfügbare Formate",
-    "btn_clear_help": "Ausgabe leeren",
+    "btn_clear_help": "URLs und angezeigte Ergebnisse leeren",
     "warn_no_url":    "⚠️ Bitte mindestens eine URL eingeben.",
     # -------------------------------------------------------------------------
     # Sidebar
@@ -91,6 +91,7 @@ STRINGS: dict[str, str] = {
     # Info view
     # -------------------------------------------------------------------------
     "spinner_info":       "Informationen werden abgerufen…",
+    "lookup_outdated":    "Die Einstellungen haben sich seit dieser Abfrage geändert: Klicken Sie erneut auf die Schaltfläche, um zu aktualisieren.",
     "info_error":         "❌ Informationen konnten nicht abgerufen werden. URL prüfen.",
     "info_title":         "Titel",
     "info_uploader":      "Hochgeladen von",
@@ -106,11 +107,18 @@ STRINGS: dict[str, str] = {
     "fmt_col_res":        "Auflösung",
     "fmt_col_size":       "Größe (MB)",
     "info_formats_error": "❌ Fehler (Rückgabecode: {code})",
+    "info_playlist_badge":   "📃 Playlist — {n} Element(e)",
+    "info_playlist_download_hint": "Die gesamte Playlist wird heruntergeladen, in einen nach ihr benannten Unterordner.",
+    "info_playlist_no_playlist_hint": "„Einzelnes Video“ ist aktiviert, aber dieser Link verweist nur auf eine Playlist: Alle ihre Videos werden heruntergeladen.",
+    "info_total_duration":   "Gesamtdauer",
+    "info_playlist_entries": "Inhalt der Playlist ({n})",
+    "info_playlist_unreadable": "⚠️ Dieser Link enthält eine Playlist, die YouTube nicht zugänglich macht (privat, gelöscht oder nicht gefunden): Nur dieses Video wird heruntergeladen.",
+    "info_playlist_unreadable_cookies": "Handelt es sich um eine private Playlist Ihres Kontos, aktivieren Sie „🍪 Browser-Cookies verwenden“.",
     # -------------------------------------------------------------------------
     # History view
     # -------------------------------------------------------------------------
     "history_header":      "📜 Verlauf",
-    "history_count":       "{n} Eintrag/Einträge — gespeichert in `history.json`",
+    "history_count":       "{n} Eintrag/Einträge",
     "history_empty":       "Noch keine Downloads.",
     "history_clear_btn":   "Alles löschen",
     "history_url":         "URL",
@@ -170,4 +178,22 @@ STRINGS: dict[str, str] = {
     "age_restricted_hint":    "🔞 Altersbeschränktes Video: YouTube verlangt eine Anmeldung. Aktivieren Sie „Browser-Cookies verwenden“ in der Seitenleiste (bei YouTube in {browser} angemeldet) und versuchen Sie es erneut.",
     "age_restricted_cookies_hint": "🔞 Altersbeschränktes Video, trotz der Cookies von {browser} abgelehnt. Prüfen Sie, ob Sie in {browser} mit einem volljährigen Konto bei YouTube angemeldet sind, und versuchen Sie es erneut.",
     "process_error":          "Fehler: {error}",
+    # -------------------------------------------------------------------------
+    # History, relaunch & URL submission
+    # -------------------------------------------------------------------------
+    "history_clear_confirm":      "Alle {n} Verlaufseinträge endgültig löschen?",
+    "history_clear_confirm_btn":  "🗑️ Löschen bestätigen",
+    "history_filter_label":       "Nach Status filtern",
+    "history_filter_all":         "Alle",
+    "history_more_btn":           "Mehr anzeigen ({n} verbleibend)",
+    "relaunch_btn":               "🔁 Erneut starten",
+    "relaunch_same_btn":          "Gleiche Einstellungen",
+    "relaunch_current_btn":       "Aktuelle Einstellungen",
+    "relaunch_no_change":         "Identisch mit den ursprünglichen Einstellungen.",
+    "relaunch_no_saved":          "Die ursprünglichen Einstellungen wurden für diesen Eintrag nicht gespeichert.",
+    "relaunch_no_cookies":        "ohne Cookies",
+    "relaunch_cookies_hint":      "🔞 Dieses Video erfordert Cookies: Aktivieren Sie „🍪 Browser-Cookies verwenden“ in der Seitenleiste, bevor Sie es erneut starten.",
+    "value_on":                   "ja",
+    "value_off":                  "nein",
+    "urls_duplicate":             "{n} URL(s) bereits in der Warteschlange, übersprungen.",
 }

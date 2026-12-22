@@ -79,6 +79,8 @@ MAX_CONCURRENT_DOWNLOADS: int = 2
 JOB_LOG_MAX_LINES: int = 500      # lines kept in memory per running job
 HISTORY_MAX: int = 500            # entries kept in history.json
 HISTORY_LOG_MAX_CHARS: int = 8000  # tail of the yt-dlp log stored per history entry
+HISTORY_ERRORS_MAX: int = 200     # error lines stored per history entry
+HISTORY_PAGE_SIZE: int = 20       # history entries shown at once ("Show more" adds as many)
 
 # ---------------------------------------------------------------------------
 # Playlists — pacing to limit YouTube rate limiting / bot checks

@@ -95,11 +95,49 @@ def test_missing_binary_is_reported(tmp_path):
 
 def test_playlist_with_failed_items_is_partial(tmp_path):
     manager = _manager(tmp_path, [sys.executable, "-c", PARTIAL_PLAYLIST_SCRIPT], playlist_count=2)
-    (job,), _ = manager.submit(["u"], DownloadConfig(output_dir=str(tmp_path)))
+    cfg = DownloadConfig(output_dir=str(tmp_path), quality="720p", use_cookies=True)
+    (job,), _ = manager.submit(["u"], cfg)
     _wait_finished(manager)
     assert job.status == PARTIAL
     assert (job.playlist.ok, job.playlist.failed) == (1, 1)
-    assert HistoryStore(tmp_path / "history.json").all()[0]["status"] == "⚠️"
+    entry = HistoryStore(tmp_path / "history.json").all()[0]
+    assert entry["status"] == "⚠️"
+    assert entry["summary"]["playlist"] == {
+        "total": 2, "ok": 1, "skipped": 0, "unavailable": 0, "failed": 1, "rate_limited": False,
+    }
+    assert entry["summary"]["errors"] == ["#2 ERROR: [youtube] x: Requested format is not available"]
+    assert DownloadConfig.from_dict(entry["config"]) == cfg
+
+
+def test_failed_single_video_keeps_its_error_lines(tmp_path):
+    script = "import sys\nprint('ERROR: [youtube] abc: Sign in to confirm your age')\nsys.exit(1)"
+    manager = _manager(tmp_path, [sys.executable, "-c", script])
+    (job,), _ = manager.submit(["u"], DownloadConfig(output_dir=str(tmp_path)))
+    _wait_finished(manager)
+    summary = HistoryStore(tmp_path / "history.json").all()[0]["summary"]
+    assert job.status == FAILED and "playlist" not in summary
+    assert summary["errors"] == ["ERROR: [youtube] abc: Sign in to confirm your age"]
+    assert summary["returncode"] == 1 and summary["error_kinds"] == ["age_restricted"]
+
+
+def test_legacy_archive_is_adopted_so_resuming_skips_finished_items(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    legacy, archive = out / "legacy.txt", out / "archive.txt"
+    legacy.write_text("youtube done1\n", encoding="utf-8")
+    script = f"print(open({str(archive)!r}, encoding='utf-8').read(), end='')"
+
+    def planner(url, cfg):
+        return DownloadPlan(
+            cmd=[sys.executable, "-c", script], title="T", output_dir=str(out), playlist_name="P",
+            playlist_count=1, archive=str(archive), legacy_archive=str(legacy),
+        )
+
+    manager = DownloadManager(HistoryStore(tmp_path / "history.json"), planner=planner)
+    (job,), _ = manager.submit(["u"], DownloadConfig(output_dir=str(tmp_path)))
+    _wait_finished(manager)
+    assert "youtube done1" in job.log  # yt-dlp saw the adopted archive
+    assert legacy.exists()
 
 
 def test_unavailable_items_are_archived_and_playlist_is_done(tmp_path):

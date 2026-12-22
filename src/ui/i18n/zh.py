@@ -17,7 +17,7 @@ STRINGS: dict[str, str] = {
     "btn_download":   "⬇️ 下载",
     "btn_info":       "ℹ️ 信息",
     "btn_formats":    "📋 可用格式",
-    "btn_clear_help": "清除输出",
+    "btn_clear_help": "清除网址和显示的结果",
     "warn_no_url":    "⚠️ 请至少输入一个 URL。",
     # -------------------------------------------------------------------------
     # Sidebar
@@ -85,6 +85,7 @@ STRINGS: dict[str, str] = {
     # Info view
     # -------------------------------------------------------------------------
     "spinner_info":       "正在获取信息…",
+    "lookup_outdated":    "自此次查询后设置已更改：请再次点击按钮以刷新。",
     "info_error":         "❌ 无法获取信息，请检查 URL。",
     "info_title":         "标题",
     "info_uploader":      "上传者",
@@ -100,11 +101,18 @@ STRINGS: dict[str, str] = {
     "fmt_col_res":        "分辨率",
     "fmt_col_size":       "大小 (MB)",
     "info_formats_error": "❌ 错误（返回码：{code}）",
+    "info_playlist_badge":   "📃 播放列表 — {n} 项",
+    "info_playlist_download_hint": "将下载整个播放列表，保存到以其命名的子文件夹中。",
+    "info_playlist_no_playlist_hint": "已启用“单个视频”，但此链接只指向播放列表：将下载其中的所有视频。",
+    "info_total_duration":   "总时长",
+    "info_playlist_entries": "播放列表内容（{n}）",
+    "info_playlist_unreadable": "⚠️ 此链接包含一个 YouTube 无法访问的播放列表（私有、已删除或不存在）：将只下载此视频。",
+    "info_playlist_unreadable_cookies": "如果这是您账号中的私有播放列表，请勾选“🍪 使用浏览器 Cookie”。",
     # -------------------------------------------------------------------------
     # History view
     # -------------------------------------------------------------------------
     "history_header":      "📜 历史记录",
-    "history_count":       "{n} 条记录 — 已保存至 `history.json`",
+    "history_count":       "{n} 条记录",
     "history_empty":       "暂无下载记录。",
     "history_clear_btn":   "清除全部",
     "history_url":         "URL",
@@ -164,4 +172,22 @@ STRINGS: dict[str, str] = {
     "age_restricted_hint":    "🔞 年龄限制视频：YouTube 要求登录。请在侧边栏勾选“使用浏览器 Cookie”（并在 {browser} 中登录 YouTube），然后重试。",
     "age_restricted_cookies_hint": "🔞 年龄限制视频，即使使用了 {browser} 的 Cookie 仍被拒绝。请确认已在 {browser} 中使用成年账号登录 YouTube，然后重试。",
     "process_error":          "错误：{error}",
+    # -------------------------------------------------------------------------
+    # History, relaunch & URL submission
+    # -------------------------------------------------------------------------
+    "history_clear_confirm":      "永久删除全部 {n} 条历史记录？",
+    "history_clear_confirm_btn":  "🗑️ 确认删除",
+    "history_filter_label":       "按状态筛选",
+    "history_filter_all":         "全部",
+    "history_more_btn":           "显示更多（剩余 {n} 条）",
+    "relaunch_btn":               "🔁 重新下载",
+    "relaunch_same_btn":          "相同设置",
+    "relaunch_current_btn":       "当前设置",
+    "relaunch_no_change":         "与原始设置相同。",
+    "relaunch_no_saved":          "此记录未保存原始设置。",
+    "relaunch_no_cookies":        "不使用 Cookie",
+    "relaunch_cookies_hint":      "🔞 此视频需要 Cookie：请先在侧边栏勾选“🍪 使用浏览器 Cookie”，再重新下载。",
+    "value_on":                   "是",
+    "value_off":                  "否",
+    "urls_duplicate":             "{n} 个网址已在队列中，已忽略。",
 }
