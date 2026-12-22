@@ -293,9 +293,9 @@ Install: `.\.venv\Scripts\pip install -r requirements.txt`
 
 ## Internationalisation
 
-The UI is fully translated into **Français, English, Español, 中文简体, Deutsch, Nederlands**.
+The UI is fully translated into **Français, English, Español, 中文简体, Deutsch, Nederlands, Русский**.
 
-Translation strings live in `src/ui/i18n/<code>.py`. Each file exports a single `STRINGS: dict[str, str]` of 132 keys. `fr.py` is the reference: every key defined there must exist in every other file. User-facing errors (for example a missing binary) are translated keys too, never hard-coded strings.
+Translation strings live in `src/ui/i18n/<code>.py`. Each file exports a single `STRINGS: dict[str, str]` of 134 keys. `fr.py` is the reference: every key defined there must exist in every other file. User-facing errors (for example a missing binary) are translated keys too, never hard-coded strings.
 
 ### Adding a new language
 

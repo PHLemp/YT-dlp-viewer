@@ -9,7 +9,7 @@ Download videos or audio from YouTube, Vimeo, Twitch, SoundCloud and
 - Live download queue, cancel button, download history
 - Metadata, thumbnails and subtitles embedding
 - Optional browser cookies for age-restricted content
-- Interface in Français, English, Español, 中文简体, Deutsch, Nederlands
+- Interface in Français, English, Español, 中文简体, Deutsch, Nederlands, Русский
 
 The app runs **locally**, for a single user, and is only reachable from your own computer (`localhost`).
 
@@ -72,6 +72,8 @@ python3 -m venv .venv
 ---
 
 ## Usage
+
+Choose your interface language using the selector at the top of the sidebar.
 
 1. Pick your options in the sidebar (mode, quality, format, destination folder…). They are saved automatically.
 2. Paste one or more URLs (one per line).

@@ -18,6 +18,7 @@ from .es import STRINGS as _es
 from .zh import STRINGS as _zh
 from .de import STRINGS as _de
 from .nl import STRINGS as _nl
+from .ru import STRINGS as _ru
 
 # Ordered dict — display order in the sidebar language selector
 LANGUAGES: dict[str, str] = {
@@ -27,6 +28,7 @@ LANGUAGES: dict[str, str] = {
     "中文 (简体)": "zh",
     "Deutsch":    "de",
     "Nederlands": "nl",
+    "Русский":    "ru",
 }
 
 DEFAULT_LANG: str = "fr"
@@ -38,6 +40,7 @@ _CATALOG: dict[str, dict[str, str]] = {
     "zh": _zh,
     "de": _de,
     "nl": _nl,
+    "ru": _ru,
 }
 
 

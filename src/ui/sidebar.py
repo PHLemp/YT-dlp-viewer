@@ -16,7 +16,6 @@ from ..constants import (
     COOKIE_BROWSERS,
     QUALITY_OPTIONS,
     VIDEO_CONTAINERS,
-    YTDLP_EXE,
 )
 from ..settings import load_settings, save_settings
 from ..ytdlp_binary import available_js_runtimes, update_ytdlp, ytdlp_exists
@@ -86,7 +85,6 @@ def _render_ytdlp_section(t: dict) -> None:
         st.success(t["ytdlp_version"].format(version=version))
     else:
         st.error(t["ytdlp_missing"])
-    st.caption(f"`{YTDLP_EXE}`")
 
     busy = get_manager().has_active()
     label = t["ytdlp_update_btn"] if ytdlp_exists() else t["ytdlp_install_btn"]
@@ -122,7 +120,10 @@ def render_sidebar() -> DownloadConfig:
         t = get_t()
 
         st.header(t["sidebar_header"])
-        output_dir = _widget(st.text_input, "output_dir", t["output_dir_label"], help=t["output_dir_help"])
+        output_dir = _widget(
+            st.text_input, "output_dir", t["output_dir_label"],
+            placeholder=_DEFAULTS["output_dir"], help=t["output_dir_help"],
+        )
 
         st.divider()
         st.subheader(t["section_format"])
@@ -148,13 +149,13 @@ def render_sidebar() -> DownloadConfig:
 
         st.divider()
         st.subheader(t["section_options"])
-        _widget(st.checkbox, "embed_metadata", t["embed_metadata_label"])
+        _widget(st.checkbox, "embed_metadata", t["embed_metadata_label"], help=t["embed_metadata_help"])
         _widget(st.checkbox, "embed_thumbnail", t["embed_thumbnail_label"])
 
         if mode == "video":
             with st.expander(t["subs_expander"]):
                 _widget(st.checkbox, "write_subs", t["write_subs_label"])
-                _widget(st.checkbox, "embed_subs", t["embed_subs_label"])
+                _widget(st.checkbox, "embed_subs", t["embed_subs_label"], help=t["embed_subs_help"])
                 _widget(st.text_input, "sub_langs", t["sub_langs_label"], help=t["sub_langs_help"])
 
         no_playlist = _widget(st.checkbox, "no_playlist", t["no_playlist_label"], help=t["no_playlist_help"])
