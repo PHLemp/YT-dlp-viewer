@@ -59,7 +59,7 @@ def render_error_hints(kinds: set[str], use_cookies: bool, browser: str, t: dict
 
 def _render_job(job: Job, t: dict) -> None:
     manager = get_manager()
-    with st.container(border=True):
+    with st.container(border=True, key=f"job_{job.id}"):
         col_main, col_btn = st.columns([5, 1])
         with col_main:
             st.markdown(f"**{t[f'job_status_{job.status}']}** — {(job.title or job.url)[:90]}")
@@ -121,11 +121,14 @@ def _render_job(job: Job, t: dict) -> None:
         render_error_hints(job.error_kinds, job.cfg.use_cookies, job.cfg.cookies_browser, t)
 
         if playlist is not None and playlist.errors:
-            with st.expander(t["playlist_errors_expander"].format(n=len(playlist.errors))):
+            with st.expander(
+                t["playlist_errors_expander"].format(n=len(playlist.errors)),
+                key=f"joberrors_{job.id}",
+            ):
                 st.code("\n".join(playlist.errors), language="text")
 
         if job.cmd or job.log:
-            with st.expander(t["job_log_expander"]):
+            with st.expander(t["job_log_expander"], key=f"joblog_{job.id}"):
                 if job.cmd:
                     st.caption(t["expander_cmd"])
                     st.code(" ".join(job.cmd), language="bash")

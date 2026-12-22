@@ -73,8 +73,6 @@ python3 -m venv .venv
 
 ## Usage
 
-Choose your interface language using the selector at the top of the sidebar.
-
 1. Pick your options in the sidebar (mode, quality, format, destination folder…). They are saved automatically.
 2. Paste one or more URLs (one per line).
 3. Click **⬇️ Download**. Downloads run in the background, so you can keep using the page.

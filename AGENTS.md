@@ -264,7 +264,7 @@ The tests mock yt-dlp, so they need neither network access nor the binary. They 
 | Dependency | Role |
 |---|---|
 | Python 3.12+ | Runtime (local `.venv/`) |
-| `streamlit >= 1.50` | UI framework (`st.fragment`, `width="stretch"`) |
+| `streamlit >= 1.57` | UI framework (`st.fragment`, keyed expanders preserve open state) |
 | yt-dlp binary | Media downloader backend, downloaded on first launch and updated from the sidebar |
 | FFmpeg (system `PATH`) | Merge, audio extraction, embedding |
 
