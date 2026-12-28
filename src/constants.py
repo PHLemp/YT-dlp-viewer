@@ -59,10 +59,34 @@ DEFAULT_QUALITY: str = "best"
 
 VIDEO_CONTAINERS: list[str] = ["mp4", "mkv", "webm"]
 
-AUDIO_FORMATS: list[str] = ["mp3", "m4a", "opus", "flac", "wav", "aac", "vorbis"]
+# Codec preferences (yt-dlp -S) at the chosen resolution, so that the streams suit
+# the container: H.264/AAC play everywhere in mp4. webm keeps yt-dlp's default
+# order, which already prefers AV1/VP9 and Opus; mkv accepts every codec.
+CONTAINER_CODEC_SORT: dict[str, str] = {"mp4": "res,fps,vcodec:h264,acodec:aac"}
+
+# When the container cannot hold the streams of the requested quality (webm only
+# takes VP8/VP9/AV1 + Opus/Vorbis): fail before downloading, or save as mkv.
+FALLBACK_FAIL, FALLBACK_CONTAINER = "fail", "container"
+FORMAT_FALLBACKS: list[str] = [FALLBACK_FAIL, FALLBACK_CONTAINER]
+
+# Extensions yt-dlp can embed a thumbnail into (yt_dlp/postprocessor/embedthumbnail.py)
+THUMBNAIL_EXTS: frozenset[str] = frozenset({"mp3", "mkv", "mka", "ogg", "opus", "flac", "m4a", "mp4", "m4v", "mov"})
+
+AUDIO_FORMATS: list[str] = ["mp3", "m4a", "opus", "flac", "wav"]
+
+# Formats no longer offered but still valid in existing playlists and history entries
+LEGACY_AUDIO_FORMATS: list[str] = ["vorbis"]
+
+# Old names read from settings, manifests and history: "aac" gave the same .m4a file as
+# "m4a" (but raw ADTS when the source was already AAC)
+FORMAT_ALIASES: dict[str, str] = {"aac": "m4a"}
 
 # File extension actually produced by `yt-dlp -x --audio-format <fmt>` when it differs
 AUDIO_FORMAT_EXT: dict[str, str] = {"aac": "m4a", "vorbis": "ogg"}
+
+# Audio formats where --audio-quality has no effect: lossless ones, and opus (yt-dlp
+# ignores VBR values for it, and copies YouTube's Opus audio without converting it)
+FIXED_QUALITY_FORMATS: frozenset[str] = frozenset({"flac", "wav", "opus"})
 
 AUDIO_QUALITIES: dict[str, str] = {
     "vbr0":   "0",

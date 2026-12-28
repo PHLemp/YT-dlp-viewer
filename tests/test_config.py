@@ -18,3 +18,17 @@ def test_changed_fields_lists_only_settings_that_matter():
     assert changed_fields(video, with_cookies) == ["use_cookies", "cookies_browser"]
     audio = DownloadConfig(mode="audio", audio_format="flac")
     assert set(changed_fields(video, audio)) == {"mode", "audio_format", "quality"}
+
+
+def test_format_fallback_is_validated_and_only_matters_for_webm():
+    assert DownloadConfig.from_dict({"format_fallback": "bogus"}).format_fallback == "fail"
+    assert DownloadConfig.from_dict({"format_fallback": "container"}).format_fallback == "container"
+    lenient = {"format_fallback": "container"}
+    assert changed_fields(DownloadConfig(), DownloadConfig(**lenient)) == []
+    webm = {"video_container": "webm"}
+    assert changed_fields(DownloadConfig(**webm), DownloadConfig(**webm, **lenient)) == ["format_fallback"]
+
+
+def test_old_audio_format_names_are_renamed():
+    assert DownloadConfig.from_dict({"mode": "audio", "audio_format": "aac"}).audio_format == "m4a"
+    assert DownloadConfig.from_dict({"mode": "audio", "audio_format": "vorbis"}).audio_format == "vorbis"

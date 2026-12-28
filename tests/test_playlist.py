@@ -14,6 +14,7 @@ from src.playlist import (
     change_pending,
     default_change,
     default_change_impact,
+    format_choices,
     is_custom,
     new_playlist,
     pending_changes,
@@ -63,8 +64,8 @@ def test_states_follow_settings_and_disk(tmp_path):
 def test_item_config_combines_app_and_playlist_settings(tmp_path):
     pl = new_playlist(tmp_path, DownloadConfig(embed_thumbnail=True))
     base = DownloadConfig(output_dir="elsewhere", use_cookies=True, embed_thumbnail=False, no_playlist=False)
-    cfg = pl.item_config(base, "aac", "cbr192")
-    assert (cfg.mode, cfg.audio_format, cfg.audio_quality, cfg.final_ext) == ("audio", "aac", "192K", "m4a")
+    cfg = pl.item_config(base, "m4a", "cbr192")
+    assert (cfg.mode, cfg.audio_format, cfg.audio_quality, cfg.final_ext) == ("audio", "m4a", "192K", "m4a")
     assert cfg.output_dir == str(tmp_path) and cfg.use_cookies and cfg.embed_thumbnail and cfg.no_playlist
 
 
@@ -186,3 +187,26 @@ def test_overrides_equal_to_the_new_default_are_dropped_and_matching_files_are_n
     set_defaults(pl, "mp3", "vbr2", {})
     assert [(i.format, i.quality) for i in pl.items.values()] == [(None, None), (None, None)]
     assert pending_changes(pl) == []
+
+
+def test_formats_no_longer_offered_still_load(tmp_path):
+    """aac becomes m4a (same .m4a file, nothing to download again); vorbis stays valid."""
+    done = {"state": "done", "downloaded_with": {"format": "aac", "quality": "vbr2"}}
+    data = {
+        "defaults": {"format": "aac", "quality": "vbr2"}, "previous_defaults": {"format": "aac", "quality": "vbr0"},
+        "items": [
+            {"key": "youtube a", "id": "a", "file": "A.m4a", **done},
+            {"key": "youtube b", "id": "b", "format": "vorbis", "file": "B.ogg",
+             "state": "done", "downloaded_with": {"format": "vorbis", "quality": "vbr2"}},
+        ],
+    }
+    (tmp_path / "yt-dlp-playlist.json").write_text(json.dumps(data), encoding="utf-8")
+    (tmp_path / "A.m4a").touch()
+    (tmp_path / "B.ogg").touch()
+    pl = load_playlist(tmp_path)
+    pl.refresh_files()
+    a, b = pl.items["youtube a"], pl.items["youtube b"]
+    assert (pl.default_format, pl.previous_defaults["format"], a.downloaded_with["format"]) == ("m4a", "m4a", "m4a")
+    assert pl.state_of(a) == DONE and pl.state_of(b) == DONE
+    assert pl.effective(b) == ("vorbis", "vbr2")
+    assert "vorbis" not in format_choices("mp3") and format_choices("vorbis")[-1] == "vorbis"

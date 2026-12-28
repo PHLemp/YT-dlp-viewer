@@ -15,20 +15,23 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import DownloadConfig
-from .constants import AUDIO_FORMAT_EXT, AUDIO_FORMATS, AUDIO_QUALITIES, QUALITY_OPTIONS, VIDEO_CONTAINERS
+from .constants import AUDIO_FORMAT_EXT, AUDIO_QUALITIES, QUALITY_OPTIONS, VIDEO_CONTAINERS
 from .playlist import (
     AUDIO,
     DONE,
     Playlist,
     PlaylistItem,
     default_quality,
+    format_kind,
+    known_format,
     has_manifest,
     new_playlist,
     settings_of,
 )
 
 _ARCHIVE_RE = re.compile(r"^\.yt-dlp-archive-(audio|video)-(?:([^-]+)-)?([^-.]+)\.txt$")
-_EXT_TO_AUDIO_FORMAT = {ext: fmt for fmt, ext in AUDIO_FORMAT_EXT.items()}
+# Archives are named after the final extension: .m4a is the m4a format (aac was an alias)
+_EXT_TO_AUDIO_FORMAT = {ext: fmt for fmt, ext in AUDIO_FORMAT_EXT.items() if ext != "m4a"}
 _AUDIO_QUALITY_KEYS = {value: key for key, value in AUDIO_QUALITIES.items()}
 
 
@@ -56,8 +59,8 @@ def parse_archive_name(name: str) -> tuple[str, str] | None:
         return None
     mode, quality, ext = match.groups()
     if mode == AUDIO:
-        fmt = _EXT_TO_AUDIO_FORMAT.get(ext, ext)
-        if fmt not in AUDIO_FORMATS:
+        fmt = known_format(_EXT_TO_AUDIO_FORMAT.get(ext, ext))
+        if fmt is None or format_kind(fmt) != AUDIO:
             return None
         return fmt, _AUDIO_QUALITY_KEYS.get(quality or "", default_quality(AUDIO))
     if ext not in VIDEO_CONTAINERS:

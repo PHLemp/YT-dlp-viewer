@@ -19,19 +19,17 @@ from ..playlist import (
     FORMATS,
     MISSING,
     OUTDATED,
-    format_kind,
-    quality_options,
     settings_of,
-    valid_quality,
     with_settings,
 )
 from ..playlist_store import PlaylistNotFound, folder_key, new_folder
 from ..playlist_sync import ERROR_NOT_PLAYLIST, apply_online, fetch_playlist, online_identity, same_playlist
 from ..utils import sanitize_dirname
+from .format_info import pick_format_quality
 from .i18n import get_t
 from .navigation import LOAD_URL, OPEN_FOLDER
 from .playlist_detail import mark_synced, render_detail
-from .playlist_labels import copy_label, format_label, quality_label, settings_label
+from .playlist_labels import copy_label, settings_label
 from .state import get_history_store, get_playlist_store
 
 _LOAD = "_pl_load"             # online playlist being loaded: {"url", "thread", "result"}
@@ -232,17 +230,7 @@ def _abspath(folder: str) -> str:
 def _pick_settings(cfg: DownloadConfig, t: dict) -> DownloadConfig:
     """Default format and quality of a new playlist, pre-filled with the Download page's."""
     st.caption(t["pl_new_settings_help"])
-    fmt, quality = settings_of(cfg)
-    col_fmt, col_quality = st.columns(2)
-    fmt = col_fmt.selectbox(
-        t["pl_col_format"], FORMATS, index=FORMATS.index(fmt) if fmt in FORMATS else 0,
-        format_func=format_label, key=_NEW_FORMAT,
-    )
-    qualities = quality_options(format_kind(fmt))
-    quality = col_quality.selectbox(
-        t["pl_col_quality"], qualities, index=qualities.index(valid_quality(fmt, quality)),
-        format_func=lambda q: quality_label(q, t), key=f"{_NEW_QUALITY}_{format_kind(fmt)}",
-    )
+    fmt, quality = pick_format_quality(t, "pl_new", *settings_of(cfg), FORMATS)
     return with_settings(cfg, fmt, quality)
 
 

@@ -11,7 +11,7 @@ import shutil
 import streamlit as st
 
 from ..config import DownloadConfig
-from ..constants import COOKIE_BROWSERS
+from ..constants import COOKIE_BROWSERS, FORMAT_FALLBACKS
 from ..ytdlp_binary import available_js_runtimes, update_ytdlp, ytdlp_exists
 from .i18n import LANGUAGES, get_t
 from .prefs import DEFAULTS, bound_widget, build_config
@@ -78,6 +78,10 @@ def render_sidebar() -> DownloadConfig:
             placeholder=DEFAULTS["output_dir"], help=t["output_dir_help"],
         )
         bound_widget(st.checkbox, "fast_download", t["fast_download_label"], help=t["fast_download_help"])
+        bound_widget(
+            st.selectbox, "format_fallback", t["format_fallback_label"], FORMAT_FALLBACKS,
+            format_func=lambda k: t[f"format_fallback_{k}"], help=t["format_fallback_help"],
+        )
 
         st.divider()
         st.subheader(t["section_advanced"])

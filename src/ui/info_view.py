@@ -14,10 +14,21 @@ import time
 import streamlit as st
 
 from ..config import DownloadConfig
-from ..downloader import classify_error, fetch_video_info, list_formats, list_formats_cmd
+from ..constants import VIDEO_CONTAINERS
+from ..downloader import (
+    classify_error,
+    estimate_size,
+    fetch_video_info,
+    list_formats,
+    list_formats_cmd,
+    max_heights,
+)
+from ..playlist import settings_of
 from ..utils import format_duration
 from .download_view import render_error_hints
+from .format_info import audio_mb_per_min, file_size
 from .i18n import get_t
+from .playlist_labels import settings_label
 
 _LOOKUP = "_lookup"
 
@@ -58,7 +69,6 @@ def render_lookup(cfg: DownloadConfig) -> None:
     kind, items = lookup["kind"], lookup["items"]
     if result_settings(kind, lookup["cfg"]) != result_settings(kind, cfg):
         st.info(t["lookup_outdated"])
-    render = render_info if kind == "info" else render_formats
     for url in lookup["urls"]:
         st.subheader(f"{'ℹ️' if kind == 'info' else '📋'} {url[:90]}")
         if url not in items:
@@ -66,10 +76,13 @@ def render_lookup(cfg: DownloadConfig) -> None:
                 while url not in items and lookup["thread"].is_alive():
                     time.sleep(0.1)
         if url in items:
-            render(url, lookup["cfg"], items[url])
+            if kind == "info":
+                render_info(url, lookup["cfg"], items[url], current=cfg)
+            else:
+                render_formats(url, lookup["cfg"], items[url])
 
 
-def render_info(url: str, cfg: DownloadConfig, data: tuple[dict | None, str]) -> None:
+def render_info(url: str, cfg: DownloadConfig, data: tuple[dict | None, str], current: DownloadConfig | None = None) -> None:
     """
     Display the metadata of *url*: video card, or playlist card.
 
@@ -77,6 +90,7 @@ def render_info(url: str, cfg: DownloadConfig, data: tuple[dict | None, str]) ->
         url: The media URL.
         cfg: Configuration the lookup was made with.
         data: ``(info, error)`` from :func:`src.downloader.fetch_video_info`.
+        current: Configuration of the Download page now (estimated size), *cfg* by default.
     """
     t = get_t()
     info, error = data
@@ -133,6 +147,15 @@ def render_info(url: str, cfg: DownloadConfig, data: tuple[dict | None, str]) ->
         st.markdown(f"**{t['info_site']} :** {info.get('extractor_key', 'N/A')}")
         st.markdown(f"**{t['info_id']} :** `{info.get('id', 'N/A')}`")
 
+        heights = max_heights(info.get("formats") or [])
+        if heights["mkv"]:
+            st.markdown(f"**{t['info_max_quality']} :** " + " · ".join(
+                f"{container} {f'{height}p' if height else '—'}" for container, height in heights.items()
+            ))
+        size = _size_line(info, current or cfg, t)
+        if size:
+            st.markdown(size)
+
         webpage = info.get("webpage_url", url)
         st.markdown(f"**{t['info_link']} :** [{webpage[:60]}]({webpage})")
 
@@ -161,6 +184,27 @@ def render_info(url: str, cfg: DownloadConfig, data: tuple[dict | None, str]) ->
                     }
                 )
             st.dataframe(rows, width="stretch")
+
+
+def _size_line(info: dict, cfg: DownloadConfig, t: dict) -> str:
+    """Estimated size of the download with the current format: per container for a video, or the audio file."""
+    if cfg.is_audio:
+        fmt, quality = settings_of(cfg)
+        sizes, duration = audio_mb_per_min(fmt, quality), info.get("duration")
+        if not sizes or not duration:
+            return ""
+        low, high = (file_size(mb * duration / 60 * 1_000_000, t) for mb in sizes)
+        label = t["info_size_estimate"].format(settings=settings_label(fmt, quality, t))
+        return f"**{label} :** ≈ {low if low == high else f'{low}–{high}'}"
+    max_height = int(cfg.quality[:-1]) if cfg.quality.endswith("p") else None
+    estimates = {c: estimate_size(info.get("formats") or [], c, max_height) for c in VIDEO_CONTAINERS}
+    if not any(estimates.values()):
+        return ""
+    parts = [
+        f"{c} {est[0]}p ≈ {file_size(est[1], t)}" if est else f"{c} —" for c, est in estimates.items()
+    ]
+    label = t["info_size_estimate"].format(settings=t[f"quality_{cfg.quality}"])
+    return f"**{label} :** " + " · ".join(parts)
 
 
 def _render_playlist(info: dict, cfg: DownloadConfig, t: dict) -> None:

@@ -79,6 +79,17 @@ python3 -m venv .venv
 3. Click **⬇️ Download**. Downloads run in the background, so you can keep using the page.
 
 **ℹ️ Information** shows the video or playlist details, **📋 Available formats** lists every format offered by the site.
+For a video, Information also gives the best quality per container (e.g. `mp4 1080p · mkv 1080p · webm 360p`).
+
+A container cannot hold every codec: webm only takes VP9/AV1 video, so webm at 1080p is impossible when the site
+only offers H.264 at that quality. This is detected **before** downloading: by default the video fails with an
+explanation; with **🎞️ Format not available → 📦 Save as mkv** in the sidebar, it is saved as mkv at the requested quality.
+**Embed thumbnail** is not available for webm and wav.
+
+Each format field shows how widely the format plays (★★★★ = everywhere) and what to expect (quality, use, weight) and,
+for audio, the estimated file size per minute. For a video, **ℹ️ Information** also estimates the file size per
+container at the chosen quality: mkv and webm are often much lighter than mp4 when the video exists in AV1. The audio quality has no effect for opus (YouTube's original audio is copied without conversion),
+flac and wav (lossless): the field is disabled for them.
 
 ### Playlists
 

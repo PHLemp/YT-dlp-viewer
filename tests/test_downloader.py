@@ -1,10 +1,12 @@
 from pathlib import Path
 
 from src.config import DownloadConfig
+from src.constants import FALLBACK_CONTAINER
 from src.downloader import (
     AGE_RESTRICTED,
     COOKIES_FAILED,
     DONE_MARKER,
+    FORMAT_UNAVAILABLE,
     OUTCOME_FAILED,
     OUTCOME_OK,
     OUTCOME_UNAVAILABLE,
@@ -14,6 +16,8 @@ from src.downloader import (
     build_items_cmd,
     classify_error,
     list_formats_cmd,
+    estimate_size,
+    max_heights,
     parse_done,
     parse_progress,
     parse_site_wait,
@@ -21,6 +25,9 @@ from src.downloader import (
     unavailable_archive_id,
 )
 from src.utils import sanitize_dirname
+
+
+FILTERED = "[download] My video does not pass filter (ext=webm), skipping .."
 
 
 def _probe(tmp_path: Path, name: str) -> ProbeResult:
@@ -103,6 +110,43 @@ def test_classify_error():
     assert classify_error("ERROR: Failed to decrypt with DPAPI") == COOKIES_FAILED
     assert classify_error("ERROR: [youtube] x: Video unavailable") is None
     assert classify_error("WARNING: confirm your age") is None
+    assert classify_error(FILTERED) == FORMAT_UNAVAILABLE
+    assert classify_error("ERROR: [youtube] x: Requested format is not available. Use --list-formats") \
+        == FORMAT_UNAVAILABLE
+
+
+def test_webm_is_checked_before_downloading_and_may_fall_back_to_mkv():
+    strict = build_download_cmd("u", DownloadConfig(video_container="webm", quality="1080p"))
+    assert strict[strict.index("--merge-output-format") + 1] == "webm/mkv"
+    assert strict[strict.index("--match-filters") + 1] == "ext=webm"
+    lenient = build_download_cmd("u", DownloadConfig(video_container="webm", format_fallback=FALLBACK_CONTAINER))
+    assert lenient[lenient.index("--merge-output-format") + 1] == "webm/mkv"
+    assert "--match-filters" not in lenient
+    mp4 = build_download_cmd("u", DownloadConfig(video_container="mp4"))
+    assert mp4[mp4.index("-S") + 1] == "res,fps,vcodec:h264,acodec:aac" and "--match-filters" not in mp4
+
+
+def test_thumbnail_is_only_embedded_in_formats_that_support_it():
+    cases = [
+        (DownloadConfig(), True), (DownloadConfig(video_container="webm"), False),
+        (DownloadConfig(mode="audio", audio_format="wav"), False), (DownloadConfig(mode="audio", audio_format="aac"), True),
+    ]
+    for cfg, embedded in cases:
+        cmd = build_download_cmd("u", DownloadConfig(**{**cfg.to_dict(), "embed_thumbnail": True}))
+        assert ("--embed-thumbnail" in cmd) == embedded, cfg
+
+
+def test_max_heights_per_container():
+    formats = [
+        {"format_id": "sb0", "ext": "mhtml", "vcodec": "none", "acodec": "none", "height": 180},
+        {"format_id": "140", "vcodec": "none", "acodec": "mp4a.40.2"},
+        {"format_id": "251", "vcodec": "none", "acodec": "opus"},
+        {"format_id": "137", "vcodec": "avc1.640028", "acodec": "none", "height": 1080},
+        {"format_id": "243", "vcodec": "vp9", "acodec": "none", "height": 360},
+    ]
+    assert max_heights(formats) == {"mp4": 1080, "mkv": 1080, "webm": 360}
+    assert max_heights([f for f in formats if f["format_id"] != "251"])["webm"] == 0   # no Opus/Vorbis audio
+    assert max_heights([]) == {"mp4": 0, "mkv": 0, "webm": 0}
 
 
 def test_parse_site_wait():
@@ -183,6 +227,15 @@ def test_playlist_progress_tracks_items_by_url():
     assert p.take_results() == ({}, {})
 
 
+def test_playlist_progress_counts_an_item_skipped_for_its_format_as_failed():
+    p = PlaylistProgress(total=2, urls={f"https://y/{n}": f"youtube v{n}" for n in (1, 2)})
+    _feed(p, _start(1), FILTERED, _start(2), f"{DONE_MARKER} Youtube v2 C:\\x\\v2.webm")
+    p.finish()
+    assert (p.ok, p.failed) == (1, 1)
+    assert p.take_results()[0]["youtube v1"] == (OUTCOME_FAILED, FILTERED)
+    assert p.errors == ["#1 " + FILTERED]
+
+
 def test_playlist_progress_recognises_urls_shortened_by_ytdlp():
     url = "https://site.example/video/" + "x" * 150
     p = PlaylistProgress(urls={url: "site v1"})
@@ -246,3 +299,23 @@ def test_playlist_progress_successful_item_resets_throttle_streak():
         _start(4), "ERROR: HTTP Error 429",
     )
     assert not p.rate_limited
+
+
+# Formats of a video offered in AV1, VP9 and H.264 (sizes in bytes)
+_FORMATS = [
+    {"vcodec": "none", "acodec": "mp4a.40.2", "abr": 129, "filesize": 10},
+    {"vcodec": "none", "acodec": "opus", "abr": 106, "filesize": 8},
+    {"vcodec": "avc1.640028", "acodec": "none", "height": 1080, "fps": 60, "filesize": 2500, "protocol": "https"},
+    {"vcodec": "av01.0.09M.08", "acodec": "none", "height": 1080, "fps": 60, "filesize": 1200, "protocol": "https"},
+    {"vcodec": "vp9", "acodec": "none", "height": 1080, "fps": 30, "filesize": 900, "protocol": "https"},
+    {"vcodec": "avc1.4D401F", "acodec": "none", "height": 720, "fps": 30, "filesize": 800, "protocol": "https"},
+]
+
+
+def test_estimate_size_follows_the_codec_choice_of_each_container():
+    assert estimate_size(_FORMATS, "mp4", None) == (1080, 2500 + 10)     # H.264 + AAC, 60 fps first
+    assert estimate_size(_FORMATS, "mkv", None) == (1080, 1200 + 8)      # AV1 + Opus
+    assert estimate_size(_FORMATS, "webm", None) == (1080, 1200 + 8)
+    assert estimate_size(_FORMATS, "webm", 720) is None                  # only H.264 at 720p
+    assert estimate_size(_FORMATS, "mp4", 720) == (720, 800 + 10)
+    assert estimate_size([], "mp4", None) is None

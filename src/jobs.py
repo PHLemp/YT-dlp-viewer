@@ -35,12 +35,15 @@ from .constants import (
     MAX_CONCURRENT_PLAYLISTS,
 )
 from .downloader import (
+    FORMAT_UNAVAILABLE,
     OUTCOME_FAILED,
     OUTCOME_UNAVAILABLE,
     DownloadPlan,
     PlaylistProgress,
     build_items_cmd,
     classify_error,
+    is_error_line,
+    merged_into,
     parse_progress,
     parse_site_wait,
     prepare_download,
@@ -50,7 +53,7 @@ from .legacy import is_legacy_folder
 from .pacing import FAST, SLOW, AdaptivePacer, Chunk
 from .playlist import DONE as ITEM_DONE
 from .playlist import FAILED as ITEM_FAILED
-from .playlist import NEEDS_WORK, OUTDATED, PRESENT, TO_DOWNLOAD, Playlist, prune_changes, settings_of
+from .playlist import NEEDS_WORK, OUTDATED, PRESENT, TO_DOWNLOAD, Playlist, format_ext, prune_changes, settings_of
 from .playlist import UNAVAILABLE as ITEM_UNAVAILABLE
 from .playlist_store import PlaylistStore, new_folder
 from .playlist_sync import apply_online, online_identity, same_playlist
@@ -99,6 +102,7 @@ class Job:
     returncode: int | None = None
     error: str = ""
     error_kinds: set[str] = field(default_factory=set)   # see downloader.classify_error()
+    fallback_exts: set[str] = field(default_factory=set)  # containers used instead of the requested one
     log: list[str] = field(default_factory=list)
     cancel_requested: bool = False
     _cancel_event: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -115,7 +119,7 @@ class Job:
         """yt-dlp ``ERROR`` lines: per playlist item, or from the log for a single video."""
         if self.playlist is not None:
             return list(self.playlist.errors)
-        return [line for line in self.log if line.startswith("ERROR")]
+        return [line for line in self.log if is_error_line(line)]
 
     def summary(self) -> dict:
         """Outcome details shown in the queue and kept in the history entry."""
@@ -125,6 +129,8 @@ class Job:
             "error_kinds": sorted(self.error_kinds),
             "errors": self.error_lines[-HISTORY_ERRORS_MAX:],
         }
+        if self.fallback_exts:
+            summary["fallback_exts"] = sorted(self.fallback_exts)
         playlist = self.playlist
         if playlist is not None:
             summary["playlist"] = {
@@ -494,7 +500,7 @@ class DownloadManager:
         job.returncode = returncode
         if job.cancel_requested:
             self._finish(job, CANCELLED)
-        elif returncode == 0:
+        elif returncode == 0 and FORMAT_UNAVAILABLE not in job.error_kinds:
             job.progress = 100.0
             self._finish(job, DONE)
         else:
@@ -526,7 +532,7 @@ class DownloadManager:
         only_unavailable = playlist.unavailable > 0 and playlist.failed == 0 and not playlist.rate_limited
         if job.cancel_requested:
             self._finish(job, CANCELLED)
-        elif (returncode == 0 and not playlist.rate_limited) or only_unavailable:
+        elif (returncode == 0 and playlist.failed == 0 and not playlist.rate_limited) or only_unavailable:
             job.progress = 100.0
             self._finish(job, DONE)
         elif playlist.ok + playlist.skipped > 0:
@@ -642,6 +648,9 @@ class DownloadManager:
                     except OSError:
                         item.size = None
                 fmt, quality = settings.get(key, pl.effective(item))
+                ext = Path(path or "").suffix.lstrip(".").lower()
+                if ext and ext != format_ext(fmt):
+                    job.fallback_exts.add(ext)
                 item.state, item.last_error, item.downloaded_at = ITEM_DONE, "", now
                 item.downloaded_with = {"format": fmt, "quality": quality}
                 item.previous = None  # the change is now on disk
@@ -717,6 +726,11 @@ class DownloadManager:
             kind = classify_error(line)
             if kind:
                 job.error_kinds.add(kind)
+            merged = merged_into(line) if playlist is None else None
+            if merged:
+                ext = Path(merged).suffix.lstrip(".").lower()
+                if ext and ext != job.cfg.final_ext:
+                    job.fallback_exts.add(ext)
             wait = parse_site_wait(line)
             if wait is not None:
                 job.site_wait_until = datetime.now() + timedelta(seconds=wait)

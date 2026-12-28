@@ -9,6 +9,10 @@ from .constants import (
     DEFAULT_OUTPUT_DIR,
     DEFAULT_QUALITY,
     DEFAULT_SUB_LANGS,
+    FALLBACK_FAIL,
+    FORMAT_ALIASES,
+    FORMAT_FALLBACKS,
+    THUMBNAIL_EXTS,
 )
 
 
@@ -31,6 +35,7 @@ class DownloadConfig:
     use_cookies: bool = False         # --cookies-from-browser <cookies_browser>
     cookies_browser: str = DEFAULT_COOKIE_BROWSER
     fast_download: bool = False       # playlists: adaptive fast/calm pacing (src/pacing.py)
+    format_fallback: str = FALLBACK_FAIL  # container unable to hold the streams: FORMAT_FALLBACKS
     output_tpl: str = ""              # internal: resolved -o template (set by the job manager)
 
     @property
@@ -43,6 +48,11 @@ class DownloadConfig:
         if self.is_audio:
             return AUDIO_FORMAT_EXT.get(self.audio_format, self.audio_format)
         return self.video_container
+
+    @property
+    def thumbnail_supported(self) -> bool:
+        """yt-dlp cannot embed a thumbnail in every format (webm, wav)."""
+        return self.final_ext in THUMBNAIL_EXTS
 
     @property
     def format_label(self) -> str:
@@ -65,6 +75,10 @@ class DownloadConfig:
         }
         if values.get("mode") not in ("video", "audio"):
             values.pop("mode", None)
+        if values.get("format_fallback") not in FORMAT_FALLBACKS:
+            values.pop("format_fallback", None)
+        if values.get("audio_format") in FORMAT_ALIASES:
+            values["audio_format"] = FORMAT_ALIASES[values["audio_format"]]
         return cls(**values)
 
 
@@ -90,4 +104,6 @@ def changed_fields(old: DownloadConfig, new: DownloadConfig) -> list[str]:
         names += _VIDEO_FIELDS
         if any(c.write_subs or c.embed_subs for c in either):
             names.append("sub_langs")
+        if any(not c.is_audio and c.video_container == "webm" for c in either):
+            names.append("format_fallback")
     return [name for name in names if getattr(old, name) != getattr(new, name)]

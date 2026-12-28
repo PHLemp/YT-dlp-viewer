@@ -17,9 +17,11 @@ import streamlit as st
 
 from ..config import DownloadConfig
 from ..constants import AUDIO_QUALITIES, QUALITY_OPTIONS
+from ..downloader import FORMAT_UNAVAILABLE, classify_error
 from ..jobs import AWAITING, DOWNLOADING
 from ..playlist import (
     AUDIO,
+    DONE,
     FORMATS,
     NEEDS_WORK,
     OPTION_FIELDS,
@@ -28,6 +30,8 @@ from ..playlist import (
     TO_DOWNLOAD,
     VIDEO,
     change_pending,
+    container_fallback,
+    format_choices,
     default_change,
     default_change_impact,
     is_custom,
@@ -36,7 +40,6 @@ from ..playlist import (
     Playlist,
     delete_files,
     format_kind,
-    quality_options,
     reset_item_settings,
     set_defaults,
     set_ignored,
@@ -47,9 +50,10 @@ from ..playlist_store import folder_key
 from ..playlist_sync import ERROR_NO_URL, ERROR_NOT_PLAYLIST, ERROR_OTHER_PLAYLIST
 from ..utils import open_folder
 from .actions import queue_toast
+from .format_info import formats_help, pick_format_quality
 from .i18n import get_t
 from .navigation import OPEN_FOLDER
-from .playlist_labels import format_label, quality_label, state_label
+from .playlist_labels import format_label, quality_label, settings_label, state_label
 from .state import get_history_store, get_manager, get_playlist_store, get_syncer
 
 _SYNCED = "_pl_synced"          # folders synchronised during this session
@@ -182,17 +186,10 @@ def _forget_defaults_form(folder: str) -> None:
 def _render_defaults(folder: str, t: dict) -> None:
     store = get_playlist_store()
     fmt, quality, options = store.read(folder, lambda pl: (pl.default_format, pl.default_quality, dict(pl.options)))
-    with st.expander(t["pl_defaults_header"].format(settings=f"{format_label(fmt)} · {quality_label(quality, t)}"),
+    with st.expander(t["pl_defaults_header"].format(settings=settings_label(fmt, quality, t)),
                      key="pl_defaults"):
         st.caption(t["pl_defaults_help"])
-        new_fmt = st.selectbox(t["pl_col_format"], FORMATS, index=FORMATS.index(fmt), format_func=format_label,
-                               key=f"pl_def_fmt_{folder_key(folder)}")
-        kind_qualities = quality_options(format_kind(new_fmt))
-        new_quality = st.selectbox(
-            t["pl_col_quality"], kind_qualities,
-            index=kind_qualities.index(quality) if quality in kind_qualities else 0,
-            format_func=lambda q: quality_label(q, t), key=f"pl_def_q_{folder_key(folder)}_{format_kind(new_fmt)}",
-        )
+        new_fmt, new_quality = pick_format_quality(t, f"pl_def_{folder_key(folder)}", fmt, quality, format_choices(fmt))
         labels = {
             "audio_normalize": t["normalize_label"], "embed_metadata": t["embed_metadata_label"],
             "embed_thumbnail": t["embed_thumbnail_label"], "write_subs": t["write_subs_label"],
@@ -207,7 +204,10 @@ def _render_defaults(folder: str, t: dict) -> None:
             widget_key = f"pl_def_{name}_{folder_key(folder)}"
             with cols[n % 3]:
                 if isinstance(value, bool):
-                    new_options[name] = st.checkbox(labels[name], value=value, key=widget_key)
+                    new_options[name] = st.checkbox(
+                        labels[name], value=value, key=widget_key,
+                        help=t["thumbnail_unsupported_help"] if name == "embed_thumbnail" else None,
+                    )
                 else:
                     new_options[name] = st.text_input(labels[name], value=value, key=widget_key)
         changed = (new_fmt, new_quality, new_options) != (fmt, quality, current)
@@ -284,11 +284,12 @@ def _frame(folder: str, t: dict) -> tuple[pd.DataFrame, dict[str, int]]:
         for item in pl.ordered():
             fmt, quality = pl.effective(item)
             state = pl.state_of(item)
+            fallback = container_fallback(item) if state == DONE else ""
             rows.append({
                 "key": item.key,
                 "thumb": item.thumbnail or None,
                 "title": item.title or item.id,
-                "state_label": state_label(state, t),
+                "state_label": state_label(state, t) + (f" · 📦 {fallback}" if fallback else ""),
                 "format": fmt,
                 "quality": quality,
                 "custom": ("📌" if is_custom(item) else "") + ("✏️" if change_pending(pl, item) else ""),
@@ -299,7 +300,10 @@ def _frame(folder: str, t: dict) -> tuple[pd.DataFrame, dict[str, int]]:
                 "online": item.online == PRESENT,
                 "link": item.watch_url or None,
                 "file": item.file,
-                "error": item.last_error,
+                "error": (
+                    t["format_unavailable_short"] if classify_error(item.last_error) == FORMAT_UNAVAILABLE
+                    else item.last_error
+                ),
                 "before": (
                     _settings_text(item.previous["format"], item.previous["quality"], t)
                     if item_change_pending(pl, item) else ""
@@ -429,7 +433,7 @@ def _on_edit(folder: str, editor_key: str) -> None:
 
 
 def _settings_text(fmt: str, quality: str, t: dict) -> str:
-    return f"{format_label(fmt)} · {quality_label(quality, t)}"
+    return settings_label(fmt, quality, t)
 
 
 _DEFAULTS_ROW = "__defaults__"
@@ -572,7 +576,8 @@ def _grid_section(folder: str, cfg: DownloadConfig) -> None:
             "title": st.column_config.TextColumn(t["pl_col_title"], width="large", pinned=True),
             "state_label": st.column_config.TextColumn(t["pl_col_state"]),
             "format": st.column_config.SelectboxColumn(
-                t["pl_col_format"], options=FORMATS, format_func=format_label, required=True,
+                t["pl_col_format"], options=format_choices(*frame["format"]), format_func=format_label,
+                required=True, help=formats_help(t, format_choices(*frame["format"])),
             ),
             "quality": st.column_config.SelectboxColumn(
                 t["pl_col_quality"], options=_QUALITIES, format_func=lambda q: _grid_quality_label(q, t), required=True,
@@ -615,10 +620,7 @@ def _render_actions(folder: str, cfg: DownloadConfig, frame: pd.DataFrame, selec
 
     col_bulk, col_reset, col_ignore, col_unignore, col_delete = st.columns(5)
     with col_bulk, st.popover(t["pl_bulk_btn"], width="stretch", disabled=not selected):
-        fmt = st.selectbox(t["pl_col_format"], FORMATS, format_func=format_label, key="pl_bulk_fmt")
-        kind_qualities = quality_options(format_kind(fmt))
-        quality = st.selectbox(t["pl_col_quality"], kind_qualities, format_func=lambda q: quality_label(q, t),
-                               key=f"pl_bulk_q_{format_kind(fmt)}")
+        fmt, quality = pick_format_quality(t, "pl_bulk", FORMATS[0], "", FORMATS, columns=False)
         if st.button(t["pl_bulk_apply"].format(n=len(selected)), key="pl_bulk_apply", type="primary"):
             def apply(pl: Playlist) -> None:
                 for key in selected:

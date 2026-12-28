@@ -14,6 +14,8 @@ from pathlib import Path
 
 from .config import DownloadConfig
 from .constants import (
+    CONTAINER_CODEC_SORT,
+    FALLBACK_CONTAINER,
     FAST_SLEEP_MAX,
     FAST_SLEEP_MIN,
     FAST_SLEEP_REQUESTS,
@@ -58,22 +60,41 @@ _NOT_PERMANENT_RE = re.compile(
 )
 _AGE_RESTRICTED_RE = re.compile(r"confirm your age|age.restricted|inappropriate for some users", re.IGNORECASE)
 _COOKIE_ERROR_RE = re.compile(r"cookies? database|decrypt", re.IGNORECASE)
+# The video was skipped by --match-filters (see format_args): nothing was downloaded
+_FILTERED_RE = re.compile(r"^\[download\] .+ does not pass filter \(")
+_FORMAT_UNAVAILABLE_RE = re.compile(r"Requested format is not available", re.IGNORECASE)
+_MERGER_RE = re.compile(r'^\[Merger\] Merging formats into "(.+)"$')
 
-AGE_RESTRICTED, COOKIES_FAILED = "age_restricted", "cookies_failed"
+AGE_RESTRICTED, COOKIES_FAILED, FORMAT_UNAVAILABLE = "age_restricted", "cookies_failed", "format_unavailable"
 
 # Printed by yt-dlp once a playlist item is fully processed (see playlist_args)
 DONE_MARKER = "@@YTDLP-GUI-DONE"
 
 
+def is_error_line(line: str) -> bool:
+    """yt-dlp ``ERROR`` line, or a video skipped because its format is not available."""
+    return line.startswith("ERROR") or bool(_FILTERED_RE.match(line))
+
+
 def classify_error(line: str) -> str | None:
     """Recognise yt-dlp errors that deserve a dedicated hint in the UI."""
+    if _FILTERED_RE.match(line):
+        return FORMAT_UNAVAILABLE
     if not line.startswith("ERROR"):
         return None
     if _COOKIE_ERROR_RE.search(line):
         return COOKIES_FAILED
     if _AGE_RESTRICTED_RE.search(line):
         return AGE_RESTRICTED
+    if _FORMAT_UNAVAILABLE_RE.search(line):
+        return FORMAT_UNAVAILABLE
     return None
+
+
+def merged_into(line: str) -> str | None:
+    """File yt-dlp merges the video and audio streams into (``[Merger]`` line)."""
+    match = _MERGER_RE.match(line)
+    return match.group(1) if match else None
 
 
 @dataclass(frozen=True)
@@ -119,10 +140,24 @@ def _error_tail(stderr: str, max_lines: int = 5) -> str:
 # ---------------------------------------------------------------------------
 
 def format_args(cfg: DownloadConfig) -> list[str]:
+    """
+    Format selection. webm only holds VP8/VP9/AV1 + Opus/Vorbis: yt-dlp merges
+    into mkv when the best streams of the requested quality do not fit, and the
+    ``ext=webm`` filter then skips the video before anything is downloaded,
+    unless the user accepts the other container (``FALLBACK_CONTAINER``).
+    """
     if cfg.is_audio:
         return ["-f", "bestaudio/best"]
-    fmt = QUALITY_OPTIONS.get(cfg.quality, QUALITY_OPTIONS["best"])
-    return ["-f", fmt, "--merge-output-format", cfg.video_container]
+    args = ["-f", QUALITY_OPTIONS.get(cfg.quality, QUALITY_OPTIONS["best"])]
+    container = cfg.video_container
+    if container == "webm":
+        args += ["--merge-output-format", "webm/mkv"]
+        if cfg.format_fallback != FALLBACK_CONTAINER:
+            args += ["--match-filters", "ext=webm"]
+        return args
+    if container in CONTAINER_CODEC_SORT:
+        args += ["-S", CONTAINER_CODEC_SORT[container]]
+    return [*args, "--merge-output-format", container]
 
 
 def auth_args(cfg: DownloadConfig | None) -> list[str]:
@@ -214,7 +249,7 @@ def build_download_cmd(
 
     if cfg.embed_metadata:
         cmd.append("--embed-metadata")
-    if cfg.embed_thumbnail:
+    if cfg.embed_thumbnail and cfg.thumbnail_supported:
         cmd.append("--embed-thumbnail")
 
     if not cfg.is_audio and (cfg.embed_subs or cfg.write_subs):
@@ -406,7 +441,7 @@ class PlaylistProgress:
         elif match := _ALREADY_DONE_RE.match(line):
             if self._outcome == OUTCOME_OK:
                 self._outcome = OUTCOME_SKIPPED
-        elif line.startswith("ERROR"):
+        elif is_error_line(line):
             if unavailable_archive_id(line) and self._outcome in (OUTCOME_OK, OUTCOME_UNAVAILABLE):
                 self._outcome = OUTCOME_UNAVAILABLE
             elif self._outcome is not None:
@@ -502,6 +537,83 @@ def fetch_video_info(url: str, cfg: DownloadConfig | None = None) -> tuple[dict 
             info["playlist_unreadable"] = True
         return info, ""
     return None, _error_tail(result.stderr)
+
+
+_WEBM_VCODEC_RE = re.compile(r"^(vp0?[89]|av0?1)", re.IGNORECASE)
+_WEBM_ACODEC_RE = re.compile(r"^(opus|vorbis)", re.IGNORECASE)
+
+
+def _has_codec(value: str | None) -> bool:
+    return bool(value) and value != "none"
+
+
+def max_heights(formats: list[dict]) -> dict[str, int]:
+    """
+    Best resolution each video container can get from the formats of a video
+    (``yt-dlp -J``): mp4 and mkv hold every codec, webm only VP8/VP9/AV1 with
+    Opus/Vorbis audio. 0 when the container cannot be produced.
+    """
+    videos = [f for f in formats if _has_codec(f.get("vcodec")) and isinstance(f.get("height"), int)]
+    webm_audio = any(_WEBM_ACODEC_RE.match(f.get("acodec") or "") for f in formats)
+    best = max((f["height"] for f in videos), default=0)
+    webm = max((
+        f["height"] for f in videos
+        if _WEBM_VCODEC_RE.match(f["vcodec"])
+        and (webm_audio if not _has_codec(f.get("acodec")) else _WEBM_ACODEC_RE.match(f["acodec"]))
+    ), default=0)
+    return {"mp4": best, "mkv": best, "webm": webm}
+
+
+def _codec_family(fmt: dict) -> str:
+    codec = (fmt.get("vcodec") or "").lower()
+    for family, prefixes in (("av1", ("av01",)), ("vp9", ("vp9", "vp09")), ("vp8", ("vp8",)),
+                             ("h264", ("avc1", "h264")), ("h265", ("hev1", "hvc1", "h265"))):
+        if codec.startswith(prefixes):
+            return family
+    return codec
+
+
+# Video codec order of the format selection per container (format_args): mp4 prefers H.264
+# (CONTAINER_CODEC_SORT); mkv and webm keep yt-dlp's default order, AV1 first
+_CODEC_ORDER = {"mp4": ("h264", "av1", "vp9", "h265"), "mkv": ("av1", "vp9", "h265", "h264"),
+                "webm": ("av1", "vp9", "vp8")}
+_WEBM_FAMILIES = frozenset({"av1", "vp9", "vp8"})
+
+
+def _file_size(fmt: dict) -> int:
+    return fmt.get("filesize") or fmt.get("filesize_approx") or 0
+
+
+def estimate_size(formats: list[dict], container: str, max_height: int | None) -> tuple[int, int] | None:
+    """
+    ``(height, bytes)`` of the streams a video download would select (best
+    resolution up to *max_height*, then frame rate, then the container's codec
+    order, plus the best audio), from the sizes yt-dlp reports; ``None`` when
+    the container cannot be produced or the sizes are unknown.
+    """
+    videos = [
+        f for f in formats
+        if _has_codec(f.get("vcodec")) and isinstance(f.get("height"), int) and _file_size(f)
+        and (max_height is None or f["height"] <= max_height)
+    ]
+    if not videos:
+        return None
+    height = max(f["height"] for f in videos)
+    fps = max(f.get("fps") or 0 for f in videos if f["height"] == height)
+    order = _CODEC_ORDER.get(container, _CODEC_ORDER["mkv"])
+    video = min(
+        (f for f in videos if f["height"] == height and (f.get("fps") or 0) == fps),
+        key=lambda f: (order.index(_codec_family(f)) if _codec_family(f) in order else len(order),
+                       f.get("protocol") != "https"),
+    )
+    if container == "webm" and _codec_family(video) not in _WEBM_FAMILIES:
+        return None
+    if _has_codec(video.get("acodec")):
+        return height, _file_size(video)
+    audios = [f for f in formats if not _has_codec(f.get("vcodec")) and _has_codec(f.get("acodec")) and _file_size(f)]
+    wanted = "mp4a" if container == "mp4" else "opus"
+    audio = max(audios, key=lambda f: ((f.get("acodec") or "").startswith(wanted), f.get("abr") or 0), default=None)
+    return height, _file_size(video) + (_file_size(audio) if audio else 0)
 
 
 def fetch_playlist_info(url: str, cfg: DownloadConfig | None = None) -> dict | None:

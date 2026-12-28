@@ -1,5 +1,6 @@
 """Display labels shared by the playlist views."""
 
+from ..constants import FIXED_QUALITY_FORMATS
 from ..playlist import AUDIO, DONE, OUTDATED, format_kind
 from ..playlist_store import PlaylistNotFound
 from .state import get_playlist_store
@@ -23,6 +24,10 @@ def state_label(state: str, t: dict) -> str:
 
 
 def settings_label(fmt: str, quality: str, t: dict) -> str:
+    if fmt == "opus":   # see FIXED_QUALITY_FORMATS: the quality has no effect
+        return f"{format_label(fmt)} · {t['quality_original']}"
+    if fmt in FIXED_QUALITY_FORMATS:
+        return f"{format_label(fmt)} · {t['quality_lossless']}"
     return f"{format_label(fmt)} · {quality_label(quality, t)}"
 
 

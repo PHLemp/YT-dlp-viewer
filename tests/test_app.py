@@ -115,3 +115,16 @@ def test_changing_a_setting_does_not_refetch_but_flags_the_result_as_outdated(tm
     assert [call.args[1].no_playlist for call in fetch.call_args_list] == [False, True]
     assert "Single song" in " ".join(m.value for m in app.markdown)
     assert T["lookup_outdated"] not in [i.value for i in app.info]
+
+def test_old_audio_format_preference_moves_to_the_closest_one(tmp_path):
+    manager = SimpleNamespace(jobs=lambda: [], has_active=lambda: False)
+    stack, patches = _isolated_app(tmp_path, manager)
+    with stack:
+        for p in patches:
+            stack.enter_context(p)
+        stack.enter_context(patch("src.ui.prefs.load_settings", return_value={"mode": "audio", "audio_format": "vorbis"}))
+        app = AppTest.from_file("../app.py").run()
+
+    assert not app.exception
+    assert app.selectbox(key="w_audio_format").value == "opus"
+    assert app.selectbox(key="w_audio_quality").proto.disabled   # copied as is: the quality has no effect

@@ -30,6 +30,7 @@ _LABELS = {
     "use_cookies": "use_cookies_label",
     "cookies_browser": "cookies_browser_label",
     "fast_download": "fast_download_label",
+    "format_fallback": "format_fallback_label",
 }
 _AUDIO_QUALITY_KEYS = {value: key for key, value in AUDIO_QUALITIES.items()}
 
@@ -78,6 +79,8 @@ def _value(name: str, cfg: DownloadConfig, t: dict) -> str:
         return t[f"aq_{key}"] if key else value
     if name == "cookies_browser":
         return value.capitalize()
+    if name == "format_fallback":
+        return t[f"format_fallback_{value}"]
     return value or "—"
 
 

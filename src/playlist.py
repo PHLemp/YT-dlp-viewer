@@ -25,6 +25,8 @@ from .constants import (
     AUDIO_FORMATS,
     AUDIO_QUALITIES,
     DEFAULT_QUALITY,
+    FORMAT_ALIASES,
+    LEGACY_AUDIO_FORMATS,
     PLAYLIST_MANIFEST,
     QUALITY_OPTIONS,
     VIDEO_CONTAINERS,
@@ -47,7 +49,8 @@ NEEDS_WORK = TO_DOWNLOAD | {OUTDATED}
 
 PRESENT, REMOVED = "present", "removed"     # PlaylistItem.online
 VIDEO, AUDIO = "video", "audio"
-FORMATS: list[str] = [*VIDEO_CONTAINERS, *AUDIO_FORMATS]
+FORMATS: list[str] = [*VIDEO_CONTAINERS, *AUDIO_FORMATS]          # offered in the UI
+KNOWN_FORMATS: list[str] = [*FORMATS, *LEGACY_AUDIO_FORMATS]       # still valid in manifests
 DEFAULT_AUDIO_QUALITY = "vbr0"
 _AUDIO_QUALITY_KEYS = {value: key for key, value in AUDIO_QUALITIES.items()}
 
@@ -59,7 +62,18 @@ _UNAVAILABLE_TITLES = frozenset({"[Private video]", "[Deleted video]"})
 
 
 def format_kind(fmt: str) -> str:
-    return AUDIO if fmt in AUDIO_FORMATS else VIDEO
+    return AUDIO if fmt in AUDIO_FORMATS or fmt in LEGACY_AUDIO_FORMATS or fmt in FORMAT_ALIASES else VIDEO
+
+
+def known_format(fmt) -> str | None:
+    """*fmt* under its current name (``aac`` → ``m4a``), ``None`` when it is not a format."""
+    fmt = FORMAT_ALIASES.get(fmt, fmt) if isinstance(fmt, str) else None
+    return fmt if fmt in KNOWN_FORMATS else None
+
+
+def format_choices(*current: str | None) -> list[str]:
+    """Formats offered in a list: the current ones, plus *current* no longer offered (vorbis)."""
+    return [*FORMATS, *(f for f in dict.fromkeys(current) if f in LEGACY_AUDIO_FORMATS)]
 
 
 def format_ext(fmt: str) -> str:
@@ -85,7 +99,8 @@ def valid_quality(fmt: str, quality: str | None) -> str:
 def settings_of(cfg: DownloadConfig) -> tuple[str, str]:
     """``(format, quality key)`` of a download configuration."""
     if cfg.is_audio:
-        return cfg.audio_format, _AUDIO_QUALITY_KEYS.get(cfg.audio_quality, DEFAULT_AUDIO_QUALITY)
+        fmt = FORMAT_ALIASES.get(cfg.audio_format, cfg.audio_format)
+        return fmt, _AUDIO_QUALITY_KEYS.get(cfg.audio_quality, DEFAULT_AUDIO_QUALITY)
     return cfg.video_container, cfg.quality
 
 
@@ -168,8 +183,11 @@ class PlaylistItem:
         item = cls(key=data["key"], id=str(data["id"]), **values)
         if item.state not in _STORED_STATES:
             item.state = MISSING
-        if item.format not in FORMATS:
-            item.format = None
+        item.format = known_format(item.format)
+        for name in ("downloaded_with", "previous"):
+            settings = getattr(item, name)
+            if settings is not None and settings.get("format") in FORMAT_ALIASES:
+                setattr(item, name, {**settings, "format": known_format(settings["format"])})
         return item
 
     @property
@@ -337,7 +355,7 @@ class Playlist:
             return value if isinstance(value, str) else ""
 
         defaults = data.get("defaults") if isinstance(data.get("defaults"), dict) else {}
-        fmt = defaults.get("format") if defaults.get("format") in FORMATS else "mp4"
+        fmt = known_format(defaults.get("format")) or "mp4"
         pl = cls(
             folder=Path(folder),
             extractor=text("extractor"), playlist_id=text("playlist_id"), url=text("url"),
@@ -347,10 +365,9 @@ class Playlist:
             options={k: v for k, v in defaults.items() if k in OPTION_FIELDS},
         )
         previous = data.get("previous_defaults")
-        if isinstance(previous, dict) and previous.get("format") in FORMATS:
-            pl.previous_defaults = {
-                "format": previous["format"], "quality": valid_quality(previous["format"], previous.get("quality")),
-            }
+        if isinstance(previous, dict) and known_format(previous.get("format")):
+            before = known_format(previous["format"])
+            pl.previous_defaults = {"format": before, "quality": valid_quality(before, previous.get("quality"))}
         for raw in data.get("items") or []:
             item = PlaylistItem.from_dict(raw)
             if item is not None and item.key not in pl.items:
@@ -422,7 +439,7 @@ def merge_online(pl: Playlist, info: dict) -> SyncSummary:
 # ---------------------------------------------------------------------------
 
 _INDEX_PREFIX_RE = re.compile(r"^\d+ - ")
-_MEDIA_EXTS = frozenset({*VIDEO_CONTAINERS, *(format_ext(f) for f in AUDIO_FORMATS), "mov", "avi", "flv", "3gp"})
+_MEDIA_EXTS = frozenset({*VIDEO_CONTAINERS, *(format_ext(f) for f in KNOWN_FORMATS), "mov", "avi", "flv", "3gp"})
 
 
 def normalize_title(text: str) -> str:
@@ -507,6 +524,15 @@ def _settings_with(pl: Playlist, item: PlaylistItem, defaults: dict) -> dict:
 
 def _on_disk(item: PlaylistItem, settings: dict) -> bool:
     return item.state == DONE and item.downloaded_with == settings
+
+
+def container_fallback(item: PlaylistItem) -> str:
+    """Extension of a downloaded file saved in another container than its format's (``""`` otherwise)."""
+    if item.state != DONE or not item.file or not item.downloaded_with:
+        return ""
+    ext = Path(item.file).suffix.lstrip(".").lower()
+    wanted = format_ext(item.downloaded_with.get("format") or "")
+    return ext if ext and wanted and ext != wanted else ""
 
 
 def is_custom(item: PlaylistItem) -> bool:
@@ -597,7 +623,8 @@ def set_item_settings(pl: Playlist, key: str, fmt: str | None = None, quality: s
     item = pl.items[key]
     before = _settings(pl, item)
     accepted = True
-    if fmt is not None and fmt in FORMATS:
+    fmt = known_format(fmt)
+    if fmt is not None:
         current = item.format or pl.default_format
         item.format = None if fmt == pl.default_format else fmt
         if format_kind(fmt) != format_kind(current):
@@ -624,7 +651,7 @@ def reset_item_settings(pl: Playlist, keys: list[str]) -> None:
 
 
 def _new_defaults(pl: Playlist, fmt: str) -> str:
-    return fmt if fmt in FORMATS else pl.default_format
+    return known_format(fmt) or pl.default_format
 
 
 def default_change_impact(pl: Playlist, fmt: str, quality: str) -> list[str]:

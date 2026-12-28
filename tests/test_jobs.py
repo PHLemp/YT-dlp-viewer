@@ -3,13 +3,13 @@ import time
 
 from src.config import DownloadConfig
 from src.constants import FAST_HOURLY_GUARD_GUEST
-from src.downloader import DONE_MARKER, DownloadPlan
+from src.downloader import DONE_MARKER, DownloadPlan, classify_error
 from src.history import HistoryStore
 from src.jobs import AWAITING, CANCELLED, DONE, ERROR_YTDLP_MISSING, FAILED, PARTIAL, DownloadManager
 from src.pacing import FAST, SLOW, AdaptivePacer
 from src.playlist import DONE as ITEM_DONE
 from src.playlist import FAILED as ITEM_FAILED
-from src.playlist import MISSING, OUTDATED, UNAVAILABLE, load_playlist, set_defaults
+from src.playlist import MISSING, OUTDATED, UNAVAILABLE, container_fallback, load_playlist, set_defaults
 from src.playlist_store import PlaylistStore
 
 SUCCESS_SCRIPT = "print('[download]  50.0% of 1MiB'); print('[download] 100% of 1MiB')"
@@ -81,6 +81,26 @@ def test_failed_single_video_keeps_its_error_lines(tmp_path):
     assert summary["returncode"] == 1 and summary["error_kinds"] == ["age_restricted"]
 
 
+def test_single_video_skipped_for_its_format_fails(tmp_path):
+    line = "[download] V does not pass filter (ext=webm), skipping .."
+    manager = _manager(tmp_path, [sys.executable, "-c", f"print({line!r})"])   # yt-dlp exits with 0
+    (job,), _ = manager.submit(["u"], DownloadConfig(output_dir=str(tmp_path), video_container="webm"))
+    _wait_finished(manager)
+    summary = HistoryStore(tmp_path / "history.json").all()[0]["summary"]
+    assert job.status == FAILED
+    assert summary["error_kinds"] == ["format_unavailable"] and summary["errors"] == [line]
+
+
+def test_single_video_saved_in_another_container_is_reported(tmp_path):
+    script = 'print(\'[Merger] Merging formats into "C:/out/V.mkv"\')'
+    manager = _manager(tmp_path, [sys.executable, "-c", script])
+    cfg = DownloadConfig(output_dir=str(tmp_path), video_container="webm", format_fallback="container")
+    (job,), _ = manager.submit(["u"], cfg)
+    _wait_finished(manager)
+    assert job.status == DONE
+    assert HistoryStore(tmp_path / "history.json").all()[0]["summary"]["fallback_exts"] == ["mkv"]
+
+
 # ---------------------------------------------------------------------------
 # Playlists
 # ---------------------------------------------------------------------------
@@ -122,8 +142,10 @@ def _fake_items_cmd(calls, behaviour):
             elif kind == "429":
                 lines.append(("print", f"ERROR: [youtube] {vid}: HTTP Error 429: Too Many Requests"))
                 failed = True
+            elif kind == "filtered":   # webm impossible: skipped by --match-filters, exit code 0
+                lines.append(("print", f"[download] Title {vid} does not pass filter (ext=webm), skipping .."))
             else:
-                path = f"{cfg.output_dir}/{vid}.{cfg.final_ext}"
+                path = f"{cfg.output_dir}/{vid}.{'mkv' if kind == 'mkv' else cfg.final_ext}"
                 lines.append(("write", path))
                 lines.append(("print", "[download] 100% of 1MiB"))
                 lines.append(("print", f"{DONE_MARKER} Youtube {vid} {path}"))
@@ -383,3 +405,16 @@ def test_default_change_is_forgotten_once_its_videos_are_downloaded_again(tmp_pa
     _wait_finished(manager)
     assert calls[-1] == (SLOW, ["a", "b"], "mkv")
     assert load_playlist(folder).previous_defaults is None
+
+
+def test_webm_playlist_items_skipped_or_saved_as_mkv(tmp_path):
+    manager = _playlist_manager(tmp_path, _info(["a", "b"]), behaviour={"a": "mkv", "b": "filtered"})
+    (job,), _ = manager.submit(["u"], _cfg(tmp_path, video_container="webm"))
+    _wait_finished(manager)
+    assert job.status == PARTIAL   # yt-dlp exits with 0, but b was not downloaded
+    pl = load_playlist(job.playlist_dir)
+    a, b = pl.items["youtube a"], pl.items["youtube b"]
+    assert pl.state_of(a) == ITEM_DONE and container_fallback(a) == "mkv"   # not to download again
+    assert b.state == ITEM_FAILED and classify_error(b.last_error) == "format_unavailable"
+    summary = HistoryStore(tmp_path / "history.json").all()[0]["summary"]
+    assert summary["fallback_exts"] == ["mkv"] and summary["error_kinds"] == ["format_unavailable"]

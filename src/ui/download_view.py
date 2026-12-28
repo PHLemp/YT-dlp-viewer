@@ -6,7 +6,7 @@ from datetime import datetime
 import streamlit as st
 
 from ..config import DownloadConfig
-from ..downloader import AGE_RESTRICTED, COOKIES_FAILED
+from ..downloader import AGE_RESTRICTED, COOKIES_FAILED, FORMAT_UNAVAILABLE
 from ..jobs import AWAITING, DONE, DOWNLOADING, ERROR_YTDLP_MISSING, FAILED, NEW_COPY, PARTIAL, PREPARING, Job
 from ..utils import open_folder
 from .actions import render_relaunch
@@ -54,12 +54,14 @@ def _jobs_panel(cfg: DownloadConfig) -> None:
 
 
 def render_error_hints(kinds: set[str] | list[str], use_cookies: bool, browser: str, t: dict) -> None:
-    """Explain errors the user can fix (age restriction, unreadable browser cookies)."""
+    """Explain errors the user can fix (age restriction, unreadable browser cookies, format not available)."""
     if COOKIES_FAILED in kinds:
         st.error(t["cookies_failed_hint"].format(browser=browser.capitalize()))
     elif AGE_RESTRICTED in kinds:
         key = "age_restricted_cookies_hint" if use_cookies else "age_restricted_hint"
         st.info(t[key].format(browser=browser.capitalize()))
+    if FORMAT_UNAVAILABLE in kinds:
+        st.info(t["format_unavailable_hint"])
 
 
 def render_outcome(status: str, summary: dict, cfg: DownloadConfig, key: str, t: dict) -> None:
@@ -83,12 +85,16 @@ def render_outcome(status: str, summary: dict, cfg: DownloadConfig, key: str, t:
     elif error:
         st.error(t["process_error"].format(error=error))
     elif status == FAILED:
-        st.error(t["dl_error"].format(code=summary.get("returncode")))
+        # A video skipped for its format makes yt-dlp exit with 0: the hint below explains it
+        if FORMAT_UNAVAILABLE not in (summary.get("error_kinds") or []):
+            st.error(t["dl_error"].format(code=summary.get("returncode")))
         if errors and not playlist:
             st.code(errors[-1], language="text")
     elif status == PARTIAL and not (playlist and playlist["rate_limited"]):
         st.warning(t["playlist_partial"])
     render_error_hints(summary.get("error_kinds") or [], cfg.use_cookies, cfg.cookies_browser, t)
+    if summary.get("fallback_exts"):
+        st.warning(t["container_fallback_hint"].format(exts=", ".join(summary["fallback_exts"])))
 
     if playlist and errors:
         with st.expander(t["playlist_errors_expander"].format(n=len(errors)), key=key):

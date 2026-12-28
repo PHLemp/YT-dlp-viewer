@@ -9,6 +9,7 @@ from src.history import HistoryStore
 from src.playlist import DONE, IGNORED, load_playlist, new_playlist, set_defaults, set_item_settings
 from src.playlist_store import PlaylistStore
 from src.ui.i18n.fr import STRINGS as T
+from src.ui.format_info import size_estimate
 from src.ui.playlist_detail import apply_grid_settings, grid_changes
 
 APP = """
@@ -147,13 +148,13 @@ def test_new_playlist_takes_the_format_chosen_when_creating_it(tmp_path, monkeyp
         _button(app, T["pl_load_btn"]).click().run()
         app.run()
         prefilled = app.selectbox(key="pl_new_fmt").value
-        app.selectbox(key="pl_new_fmt").set_value("flac").run()
+        app.selectbox(key="pl_new_fmt").set_value("mp3").run()
         app.selectbox(key="pl_new_q_audio").set_value("vbr2").run()
         _button(app, T["pl_create_btn"]).click().run()
 
     assert not app.exception and prefilled == DownloadConfig().video_container
     pl = load_playlist(env.out / "My list")
-    assert (pl.default_format, pl.default_quality) == ("flac", "vbr2")
+    assert (pl.default_format, pl.default_quality) == ("mp3", "vbr2")
 
 
 def test_set_item_settings_follows_the_playlist_default(tmp_path):
@@ -203,3 +204,12 @@ def test_undo_all_after_a_default_change_restores_the_default(tmp_path, monkeypa
     pl = load_playlist(folder)
     assert (pl.default_format, pl.previous_defaults) == ("mp3", None)
     assert all(i.format is None and i.quality is None for i in pl.items.values())   # no 📌 left
+
+
+def test_audio_size_estimates():
+    assert size_estimate("mp3", "cbr320", T) == "≈ 2,4 Mo/min"       # exact for a constant bitrate
+    assert size_estimate("mp3", "vbr0", T) == "≈ 1,2–1,8 Mo/min"     # measured: speech to music
+    assert size_estimate("mp3", "vbr9", T) == "≈ 0,35–0,5 Mo/min"
+    assert size_estimate("opus", "vbr9", T) == "≈ 0,8–1,0 Mo/min"    # copied: the quality does not matter
+    assert size_estimate("wav", "vbr0", T) == "≈ 11,5 Mo/min"
+    assert size_estimate("mp4", "best", T) == "" and size_estimate("vorbis", "vbr0", T) == ""

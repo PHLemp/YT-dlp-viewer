@@ -17,7 +17,8 @@ def _info(ids, pid="PL1"):
 
 def test_parse_archive_name():
     assert parse_archive_name(".yt-dlp-archive-audio-2-mp3.txt") == ("mp3", "vbr2")
-    assert parse_archive_name(".yt-dlp-archive-audio-m4a.txt") == ("aac", "vbr0")   # older name, aac gives m4a
+    assert parse_archive_name(".yt-dlp-archive-audio-m4a.txt") == ("m4a", "vbr0")   # older name; aac also gave .m4a
+    assert parse_archive_name(".yt-dlp-archive-audio-0-ogg.txt") == ("vorbis", "vbr0")   # format no longer offered
     assert parse_archive_name(".yt-dlp-archive-video-720p-mkv.txt") == ("mkv", "720p")
     assert parse_archive_name(".yt-dlp-archive-video-mp4.txt") == ("mp4", "best")
     assert parse_archive_name("notes.txt") is None

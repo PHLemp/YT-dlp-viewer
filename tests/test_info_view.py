@@ -64,3 +64,21 @@ def test_unreadable_playlist_is_flagged_and_explained():
     assert not app.exception
     assert "privée, supprimée ou introuvable" in app.warning[0].value
     assert "cookies" in app.warning[0].value
+
+
+def test_info_card_estimates_the_size_with_the_current_format():
+    info = {"_type": "video", "title": "V", "id": "v", "duration": 600, "formats": [
+        {"vcodec": "none", "acodec": "opus", "abr": 106, "filesize": 8_000_000},
+        {"vcodec": "none", "acodec": "mp4a.40.2", "abr": 129, "filesize": 10_000_000},
+        {"vcodec": "avc1.640028", "acodec": "none", "height": 1080, "fps": 30, "filesize": 250_000_000},
+    ]}
+    app = AppTest.from_string(
+        "from src.config import DownloadConfig\nfrom src.ui import info_view\n"
+        f"info = {info!r}\n"
+        "info_view.render_info('u', DownloadConfig(), (info, ''), current=DownloadConfig(quality='1080p'))\n"
+        "info_view.render_info('u', DownloadConfig(), (info, ''), "
+        "current=DownloadConfig(mode='audio', audio_format='mp3', audio_quality='320K'))\n"
+    ).run()
+    text = " ".join(m.value for m in app.markdown)
+    assert "mp4 1080p ≈ 260 Mo · mkv 1080p ≈ 258 Mo · webm —" in text
+    assert "mp3 · 320 Kbps (CBR)) :** ≈ 24 Mo" in text       # 320 kbps × 10 min

@@ -1,4 +1,4 @@
-# YT-DLP GUI
+﻿# YT-DLP GUI
 
 Streamlit-based graphical interface for [yt-dlp](https://github.com/yt-dlp/yt-dlp).
 Supports YouTube, Vimeo, Twitch, SoundCloud, and [hundreds of other sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
@@ -47,6 +47,7 @@ YT-dlp-viewer/
 │       ├── prefs.py           # Preferences bound to settings.json: bound_widget(), build_config()
 │       ├── sidebar.py         # render_sidebar() → DownloadConfig; shared settings + yt-dlp/FFmpeg section
 │       ├── format_panel.py    # Download page format panel (mode, format, quality, embedding)
+│       ├── format_info.py     # Format descriptions, audio size estimates, pick_format_quality()
 │       ├── download_page.py   # Main page: URL input, buttons, results, queue, history
 │       ├── download_view.py   # render_jobs(cfg) — live download queue (st.fragment) + render_outcome()
 │       ├── info_view.py       # start_lookup() / render_lookup() — Info & Formats in a background thread
@@ -112,6 +113,14 @@ YT-dlp-viewer/
   
   The button is disabled while downloads are active, because the exe is locked on Windows.
 - **FFmpeg** must be installed and on `PATH`. yt-dlp needs it to merge video and audio, extract audio, and embed metadata, thumbnails and subtitles. The sidebar shows whether FFmpeg was detected.
+- **Format availability**: a container cannot hold every codec. webm only takes VP8/VP9/AV1 video and Opus/Vorbis audio, so webm at a quality where the site only offers H.264 cannot be produced. `format_args()` handles it with no extra request:
+  - mp4: `-S res,fps,vcodec:h264,acodec:aac` (`CONTAINER_CODEC_SORT`) prefers the most compatible codecs at the requested resolution; mkv accepts everything;
+  - webm: `--merge-output-format webm/mkv` (yt-dlp merges into mkv when the selected streams do not fit) and, with `format_fallback == "fail"` (default, sidebar setting), `--match-filters ext=webm`: the video is skipped **before** anything is downloaded and yt-dlp prints `[download] <title> does not pass filter (ext=webm), skipping ..` with exit code 0. `is_error_line()` / `classify_error()` turn that line (and `Requested format is not available`) into an error of kind `format_unavailable`, with a translated hint; a single video job then fails, a playlist item is failed;
+  - with `format_fallback == "container"` the file is saved as mkv at the requested quality. The job lists it in `Job.fallback_exts` (from the `[Merger]` line of a single video, or the final file of a playlist item) and the UI warns; the playlist item stays downloaded (its `downloaded_with` is the requested format, `container_fallback()` gives the real extension, shown 📦 in the grid). Lowering the quality instead is deliberately not offered.
+  - **Thumbnail**: yt-dlp only embeds it in mp3, mkv/mka, ogg/opus/flac, m4a/mp4/m4v/mov (`THUMBNAIL_EXTS`): `--embed-thumbnail` is left out for webm and wav (`DownloadConfig.thumbnail_supported`), and the checkbox of the format panel is disabled for them.
+  - The **Information** card shows the best resolution per container (`max_heights()`), computed from the formats already returned.
+- **Format help** (`src/ui/format_info.py`), wherever a format is chosen (format panel, new playlist, playlist defaults, bulk edit; the grid column only gets the tooltip): a tooltip comparing the formats (compatibility stars `COMPATIBILITY`, `fmt_short_<fmt>`, audio size at the chosen quality), and below the field two lines: the compatibility level and the devices (`compat_<n>`, `fmt_compat_<fmt>`), then quality, use and weight (`fmt_info_<fmt>`) with, for audio, the estimated size per minute (`audio_mb_per_min()` / `size_estimate()`: exact for CBR, measured speech–music ranges for mp3/m4a VBR, fixed for opus/flac/wav). Video size depends too much on the content for a generic estimate: the descriptions give the relative weight (mp4 prefers H.264, the heaviest; mkv/webm take AV1 when it exists, up to 2× lighter), and the **Information** card estimates the size of that video per container at the current quality (`estimate_size()`, same codec order as `format_args()`, from the sizes yt-dlp reports), or of the audio file.
+- **Audio quality without effect** (`FIXED_QUALITY_FORMATS`, field disabled with an explanation): flac and wav are lossless (FFmpeg ignores any bitrate, checked byte for byte); for opus yt-dlp ignores VBR values and copies YouTube's Opus audio without converting it. yt-dlp only passes VBR values to mp3, m4a/aac and vorbis, CBR values to every encoder, and never when the source already has the requested codec (copy).
 - A **JavaScript runtime** (Node.js, Deno or Bun) is needed to solve YouTube challenges. It is mandatory with account cookies: without it only image formats are returned. The sidebar warns when cookies are enabled and none is found.
 
 ### Download pipeline (`src/jobs.py`)
@@ -145,7 +154,7 @@ A playlist is a **self-contained folder**: its files plus the manifest `yt-dlp-p
 
 - **Manifest** (`src/playlist.py`): identity (`extractor`, `playlist_id`, `url`), online `title`, user `alias` (display name only, the folder is never renamed), default settings (`default_format`, `default_quality`, playlist-level `options`: normalisation, metadata, thumbnail, subtitles) and one `PlaylistItem` per video, keyed by `"<extractor> <id>"` (yt-dlp's archive key):
   - online metadata: `url`, `title`, `channel`, `duration`, `thumbnail`, `position` (informative), `online` (`present` / `removed`);
-  - per-video `format` / `quality` (`None` = playlist default; switching between audio and video resets the quality — `set_item_settings()`); formats are `VIDEO_CONTAINERS` + `AUDIO_FORMATS`, qualities are `QUALITY_OPTIONS` keys (video) or `AUDIO_QUALITIES` keys (audio);
+  - per-video `format` / `quality` (`None` = playlist default; switching between audio and video resets the quality — `set_item_settings()`); formats are `VIDEO_CONTAINERS` + `AUDIO_FORMATS` (`FORMATS`, offered) plus `LEGACY_AUDIO_FORMATS` (`KNOWN_FORMATS`: vorbis, still valid in existing manifests and only offered where already used — `format_choices()`); old names are renamed on load (`known_format()`: `aac` → `m4a`, also in `downloaded_with` / `previous`, so nothing is to download again), qualities are `QUALITY_OPTIONS` keys (video) or `AUDIO_QUALITIES` keys (audio);
   - stored `state`: `missing`, `done`, `failed`, `unavailable`, `ignored`; `file` (relative path), `size`, `downloaded_with` (format and quality of the file on disk), `last_error`.
   - `previous`: the effective `{"format", "quality"}` before the first pending change of the item's **own** settings (`_note_change()`, called by `set_item_settings()` and `reset_item_settings()`); cleared when the item is back to it, by `undo_changes()`, or when its file matches the new settings (`prune_changes()`, called after each download by `DownloadManager._record()`).
   - Two levels of settings, two icons in the grid: 📌 `is_custom()` — the item has its own settings (it does not follow the defaults, by choice; permanent); ✏️ `change_pending()` — a change not applied to the file yet, to validate (download again) or undo: either the item's own change (`item_change_pending()`) or a change of the playlist defaults it follows (`follows_default_change()`). A downloaded file already in the new settings is never pending.
@@ -208,7 +217,11 @@ All functions are pure apart from the yt-dlp subprocess calls. None of them crea
 | `parse_site_wait(line)` | Seconds of a wait imposed by YouTube (pre-roll ad) |
 | `fetch_video_info(url, cfg=None)` → `(info, error)` | `--dump-single-json --flat-playlist` metadata: a video, or a playlist (`_type == "playlist"`, flat `entries`, no per-video request) unless `no_playlist` is on; `playlist_unreadable` is set when yt-dlp falls back to the video because the playlist is private or gone; or an error message |
 | `auth_args(cfg)` | `--cookies-from-browser <browser>` when `use_cookies` is on, otherwise nothing. Added to every yt-dlp call (probe, playlist info, download, info, formats) |
-| `classify_error(line)` | `age_restricted` / `cookies_failed` for `ERROR` lines that get a translated hint in the UI (`Job.error_kinds`) |
+| `classify_error(line)` | `age_restricted` / `cookies_failed` / `format_unavailable` for lines that get a translated hint in the UI (`Job.error_kinds`) |
+| `is_error_line(line)` | `ERROR` line, or a video skipped by `--match-filters` (format not available) |
+| `merged_into(line)` | File of a `[Merger] Merging formats into "…"` line |
+| `max_heights(formats)` | Best resolution per video container (mp4, mkv, webm) from `yt-dlp -J` formats |
+| `estimate_size(formats, container, max_height)` | `(height, bytes)` of the streams a download would select for a container, from the sizes yt-dlp reports |
 | `prepare_download(url, cfg)` → `DownloadPlan` | Single video: probe + output path resolution. Playlist: flat listing in `playlist_info` |
 
 ---
@@ -219,7 +232,7 @@ All functions are pure apart from the yt-dlp subprocess calls. None of them crea
 |---|---|---|
 | `output_dir` | `str` | Download folder, created by the job when it runs |
 | `mode` | `"video"` \| `"audio"` | Download mode |
-| `audio_format` | `str` | `mp3`, `m4a`, `opus`, `flac`, `wav`, `aac`, `vorbis` |
+| `audio_format` | `str` | `mp3`, `m4a`, `opus`, `flac`, `wav` (`AUDIO_FORMATS`). `vorbis` is still accepted from old history entries; `aac` is renamed `m4a` by `from_dict()`, and the saved preference moves `aac` → `m4a`, `vorbis` → `opus` |
 | `audio_quality` | `str` | yt-dlp `--audio-quality` value (`0`–`9` or `128K`…) |
 | `audio_normalize` | `bool` | FFmpeg loudnorm filter |
 | `quality` | `str` | Key into `QUALITY_OPTIONS` (video mode only) |
@@ -234,12 +247,13 @@ All functions are pure apart from the yt-dlp subprocess calls. None of them crea
 | `use_cookies` | `bool` | Read cookies from the browser (`--cookies-from-browser`). Off: no cookies at all |
 | `cookies_browser` | `str` | One of `COOKIE_BROWSERS` (default `brave`) |
 | `fast_download` | `bool` | Playlists: adaptive fast/calm pacing (see *Playlists*) |
+| `format_fallback` | `str` | `fail` (default) or `container`: what to do when the container cannot hold the requested quality (see *Format availability*) |
 | `output_tpl` | `str` | Internal: resolved `-o` template, set by the job manager |
 
 Derived properties:
 
 - `is_audio`
-- `final_ext`: the extension actually produced. For example `aac` gives `m4a` and `vorbis` gives `ogg` (see `AUDIO_FORMAT_EXT`).
+- `final_ext`: the extension actually produced. For example `vorbis` gives `ogg` (see `AUDIO_FORMAT_EXT`).
 - `format_label`
 
 Browser cookies are optional and off by default. Enable them only for content that needs an account, such as age-restricted videos. yt-dlp reads them from the default profile of the chosen browser, so the user must be signed in to YouTube there. Notes:
@@ -278,13 +292,13 @@ The file holds a JSON array, oldest entry first:
   "output":     "tail of the yt-dlp log",
   "output_dir": "absolute path to the download folder",
   "playlist_dir": "playlist folder (playlists only, \"\" otherwise)",
-  "summary":    {"returncode": 1, "error": "", "error_kinds": ["age_restricted"], "errors": ["ERROR: ..."],
+  "summary":    {"returncode": 1, "error": "", "error_kinds": ["age_restricted"], "errors": ["ERROR: ..."], "fallback_exts": ["mkv"],
                  "playlist": {"total": 8, "ok": 5, "skipped": 1, "unavailable": 0, "failed": 2, "rate_limited": false}},
   "config":     {"output_dir": "...", "mode": "video", "quality": "best", "...": "DownloadConfig.to_dict()"}
 }
 ```
 
-`⚠️` means a playlist completed with some failed items. `⏹️` means cancelled. `summary` (`Job.summary()`) and `config` let the history show the outcome and relaunch with the original settings; `playlist` is present only for playlists. Entries written before these fields existed have neither and only show their log.
+`⚠️` means a playlist completed with some failed items. `⏹️` means cancelled. `summary` (`Job.summary()`) and `config` let the history show the outcome and relaunch with the original settings; `playlist` is present only for playlists, `fallback_exts` only when files were saved in another container. Entries written before these fields existed have neither and only show their log.
 
 `HistoryStore` behaviour:
 
@@ -342,7 +356,7 @@ The tests mock yt-dlp, so they need neither network access nor the binary. They 
 - command building (single video, playlist items by URL without index nor archive)
 - progress parsing, including per-item playlist tracking by URL, final-file marker and rate-limit detection
 - history: rotation, corrupt-file backup, truncation
-- the job manager: success, batch, cancel, missing binary, partial playlist, rate-limit stop, unavailable videos recorded and not retried, items grouped by settings, format change replacing the previous file, forced re-download, choice between several copies (and cancel while waiting), conversion of an old-format folder named after the playlist, fast download (downloaded items skipped up front, switch to calm pace on 429, hourly guard), outcome and settings saved in the history
+- the job manager: success, batch, cancel, missing binary, partial playlist, rate-limit stop, unavailable videos recorded and not retried, items grouped by settings, format change replacing the previous file, forced re-download, choice between several copies (and cancel while waiting), conversion of an old-format folder named after the playlist, fast download (downloaded items skipped up front, switch to calm pace on 429, hourly guard), webm not available (skipped single video or playlist item, mkv fallback reported), outcome and settings saved in the history
 - playlists: online merge (added / removed / renamed / unavailable placeholders), derived states, settings per video, ` [id]` naming of shared titles, manifest round trip and corrupt backup, matching of old numbered files, archive names, legacy conversion, store index / copies / external changes, background synchronisation (and refusal of another playlist's listing)
 - the adaptive pacer: burst/calm alternation, cooldown and recovery, permanent calm after repeated slowdowns
 - the UI (Streamlit `AppTest`): panels keep their open state while the queue refreshes, history outcome/filter/pagination/clear confirmation, relaunch, URL submission (duplicates, cleared field), playlist page (open, quick selection, process selection, download missing, ignore), loading an online playlist into an old-format folder, grid edits mapped to items
@@ -379,7 +393,7 @@ Install: `.\.venv\Scripts\pip install -r requirements.txt`
 | Change playlist pacing | `src/constants.py` → `PLAYLIST_*` (calm) and `FAST_*` (fast download) |
 | Add a video quality preset | `src/constants.py` → `QUALITY_OPTIONS` + a `quality_<key>` translation in every language file |
 | Add an audio quality | `src/constants.py` → `AUDIO_QUALITIES` + an `aq_<key>` translation in every language file |
-| Add an audio format | `src/constants.py` → `AUDIO_FORMATS` (+ `AUDIO_FORMAT_EXT` if yt-dlp produces another extension) |
+| Add an audio format | `src/constants.py` → `AUDIO_FORMATS` (+ `AUDIO_FORMAT_EXT` if yt-dlp produces another extension, `FIXED_QUALITY_FORMATS` if `--audio-quality` has no effect, `THUMBNAIL_EXTS`) + `fmt_info_<fmt>` / `fmt_short_<fmt>` translations + size in `src/ui/format_info.py` |
 | Change the theme or port | `.streamlit/config.toml` |
 | Add or edit a translation | `src/ui/i18n/<lang>.py` |
 
@@ -389,7 +403,7 @@ Install: `.\.venv\Scripts\pip install -r requirements.txt`
 
 The UI is fully translated into **Français, English, Español, 中文简体, Deutsch, Nederlands, Русский**.
 
-Translation strings live in `src/ui/i18n/<code>.py`. Each file exports a single `STRINGS: dict[str, str]` of 298 keys. `fr.py` is the reference: every key defined there must exist in every other file, with the same `{fields}` (checked by `tests/test_i18n.py`). User-facing errors (for example a missing binary) are translated keys too, never hard-coded strings.
+Translation strings live in `src/ui/i18n/<code>.py`. Each file exports a single `STRINGS: dict[str, str]` of 349 keys. `fr.py` is the reference: every key defined there must exist in every other file, with the same `{fields}` (checked by `tests/test_i18n.py`). User-facing errors (for example a missing binary) are translated keys too, never hard-coded strings.
 
 ### Adding a new language
 

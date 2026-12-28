@@ -10,7 +10,7 @@ from dataclasses import fields
 import streamlit as st
 
 from ..config import DownloadConfig
-from ..constants import AUDIO_QUALITIES
+from ..constants import AUDIO_QUALITIES, FORMAT_ALIASES
 from ..settings import load_settings, save_settings
 from .i18n import DEFAULT_LANG
 
@@ -24,6 +24,9 @@ DEFAULTS: dict = {
     "audio_quality": "vbr0",  # key into AUDIO_QUALITIES
 }
 
+# Audio formats no longer offered: the saved preference moves to the closest one
+_RENAMED_AUDIO_FORMATS = {**FORMAT_ALIASES, "vorbis": "opus"}
+
 
 def prefs() -> dict:
     if _PREFS not in st.session_state:
@@ -32,6 +35,7 @@ def prefs() -> dict:
             name: saved[name] if isinstance(saved.get(name), type(default)) else default
             for name, default in DEFAULTS.items()
         }
+        values["audio_format"] = _RENAMED_AUDIO_FORMATS.get(values["audio_format"], values["audio_format"])
         st.session_state[_PREFS] = values
         st.session_state[_PREFS_SAVED] = dict(values)
     return st.session_state[_PREFS]
@@ -94,4 +98,5 @@ def build_config() -> DownloadConfig:
         use_cookies=values["use_cookies"],
         cookies_browser=values["cookies_browser"],
         fast_download=values["fast_download"],
+        format_fallback=values["format_fallback"],
     )
