@@ -1,4 +1,4 @@
-"""Persistence of the user's sidebar preferences (settings.json)."""
+"""Persistence of the user's preferences (sidebar and Download page format panel) (settings.json)."""
 
 import json
 import logging

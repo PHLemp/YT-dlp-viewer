@@ -6,6 +6,7 @@ Download videos or audio from YouTube, Vimeo, Twitch, SoundCloud and
 
 - Video (quality presets, MP4 / MKV / WebM) or audio (MP3, M4A, Opus, FLAC, WAV…)
 - Batch downloads (one URL per line) and playlists, with pacing and resume to avoid YouTube rate limits
+- **Playlist manager**: a spreadsheet-like view of each playlist to pick the videos, set a format and quality per video, download what is missing, re-download or delete files
 - Live download queue, cancel button, download history
 - Metadata, thumbnails and subtitles embedding
 - Optional browser cookies for age-restricted content
@@ -73,11 +74,35 @@ python3 -m venv .venv
 
 ## Usage
 
-1. Pick your options in the sidebar (mode, quality, format, destination folder…). They are saved automatically.
-2. Paste one or more URLs (one per line).
+1. Paste one or more URLs (one per line).
+2. Pick the format in the **🎥 Format** panel under the URLs (mode, quality, embedding…). The destination folder, cookies and other shared settings are in the sidebar. Everything is saved automatically.
 3. Click **⬇️ Download**. Downloads run in the background, so you can keep using the page.
 
 **ℹ️ Information** shows the video or playlist details, **📋 Available formats** lists every format offered by the site.
+
+### Playlists
+
+Paste a playlist URL and click **⬇️ Download**: every video is downloaded into a folder named after the playlist,
+with the format chosen on the page. Click it again later to download only what is missing (new videos, failed ones).
+Files are named after the video title, without a number, so they stay correct when the playlist changes.
+
+Each playlist folder is self-contained: next to the files, `yt-dlp-playlist.json` describes the playlist and every video.
+You can copy the folder or send it to someone else, then add it with **📚 My playlists → Import a folder**.
+
+The **📚 My playlists** page (or **⚙️ Customise…** on the main page) lists the playlists the app knows and opens a
+playlist in a spreadsheet-like table:
+
+- filter by state, type or text, sort by any column, select videos with the ✔ column or the quick buttons;
+- change the format and quality of one video in its cell, or of the whole selection at once;
+- **Download missing**, **Process selection**, **Download selection again**, **Ignore**, **Delete files**;
+- the playlist is synchronised with its online version in the background: new videos appear as missing,
+  removed ones are marked (their files are kept). Give it an alias to rename it in the app.
+
+If the same playlist exists in several folders (for example once in MP3 and once in MP4), the app asks which copy to use.
+
+Playlists downloaded with an older version of the app (a folder with `.yt-dlp-archive-….txt` files) are converted
+automatically: load the playlist URL in **My playlists** and choose the existing folder, or simply download the same
+playlist again from the main page. Existing files are kept with their names and recognised by their title.
 
 ### Updating yt-dlp
 
@@ -99,8 +124,11 @@ The app stores everything next to `app.py`. None of these files are tracked by G
 | File | Content |
 |---|---|
 | `yt-dlp.exe` / `yt-dlp` | yt-dlp binary used by the app |
-| `settings.json` | Sidebar preferences |
+| `settings.json` | Preferences (sidebar and format panel) |
 | `history.json` | Download history |
+| `playlists.json` | List of the playlist folders the app knows (rebuilt by *My playlists → Search*) |
+
+Each playlist folder also holds its own `yt-dlp-playlist.json`.
 
 ---
 

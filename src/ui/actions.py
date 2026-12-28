@@ -1,5 +1,7 @@
 """Starting downloads from the UI: URL submission and the "Relaunch" menu."""
 
+import os
+
 import streamlit as st
 
 from ..config import DownloadConfig, changed_fields
@@ -9,7 +11,7 @@ from .state import get_manager
 
 _TOASTS = "_pending_toasts"
 
-# Setting -> sidebar label key
+# Setting -> label key
 _LABELS = {
     "output_dir": "output_dir_label",
     "mode": "dl_mode_label",
@@ -42,14 +44,20 @@ def show_queued_toasts() -> None:
         st.toast(message)
 
 
-def start_downloads(urls: list[str], cfg: DownloadConfig, t: dict) -> None:
-    """Queue *urls*, skipping duplicates and URLs already queued or downloading."""
+def start_downloads(urls: list[str], cfg: DownloadConfig, t: dict, playlist_dir: str = "") -> None:
+    """
+    Queue *urls*, skipping duplicates and URLs already queued or downloading.
+    *playlist_dir* forces the playlist folder (relaunch into the same copy).
+    """
     manager = get_manager()
     active = {job.url for job in manager.jobs() if job.active}
     unique = list(dict.fromkeys(urls))
     new = [url for url in unique if url not in active]
     if new:
-        jobs, batch_dir = manager.submit(new, cfg)
+        if playlist_dir:
+            jobs, batch_dir = manager.submit(new, cfg, playlist_dir=playlist_dir)
+        else:
+            jobs, batch_dir = manager.submit(new, cfg)
         queue_toast(t["jobs_queued"].format(n=len(jobs)))
         if batch_dir:
             queue_toast(t["batch_folder_info"].format(name=batch_dir))
@@ -85,16 +93,20 @@ def describe(cfg: DownloadConfig, t: dict) -> str:
 
 def render_relaunch(
     url: str, saved: DownloadConfig | None, current: DownloadConfig,
-    error_kinds: list[str] | set[str], key: str, t: dict,
+    error_kinds: list[str] | set[str], key: str, t: dict, playlist_dir: str = "",
 ) -> None:
     """
     "Relaunch" menu: with the settings of the original download, or with the
-    current sidebar settings (only the differences are listed).
+    current Download page settings (only the differences are listed). A playlist is
+    relaunched into the same folder (*playlist_dir*), with its own formats.
     """
+    playlist_dir = playlist_dir if playlist_dir and os.path.isdir(playlist_dir) else ""
     with st.popover(t["relaunch_btn"], width="stretch", key=key):
+        if playlist_dir:
+            st.caption(t["relaunch_playlist_hint"])
         if saved is not None:
             if st.button(t["relaunch_same_btn"], key=f"{key}_same", width="stretch"):
-                _relaunch(url, saved, t)
+                _relaunch(url, saved, t, playlist_dir)
             st.caption(describe(saved, t))
         else:
             st.caption(t["relaunch_no_saved"])
@@ -104,7 +116,7 @@ def render_relaunch(
             t["relaunch_current_btn"], key=f"{key}_current", width="stretch",
             disabled=changes == [], type="primary" if changes else "secondary",
         ):
-            _relaunch(url, current, t)
+            _relaunch(url, current, t, playlist_dir)
         if changes:
             st.markdown("  \n".join(
                 f"**{t[_LABELS[name]]}** : {_value(name, saved, t)} → {_value(name, current, t)}"
@@ -119,6 +131,6 @@ def render_relaunch(
             st.info(t["relaunch_cookies_hint"])
 
 
-def _relaunch(url: str, cfg: DownloadConfig, t: dict) -> None:
-    start_downloads([url], cfg, t)
+def _relaunch(url: str, cfg: DownloadConfig, t: dict, playlist_dir: str = "") -> None:
+    start_downloads([url], cfg, t, playlist_dir)
     st.rerun()

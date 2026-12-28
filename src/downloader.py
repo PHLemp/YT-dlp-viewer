@@ -8,7 +8,7 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -27,11 +27,11 @@ from .constants import (
     QUALITY_OPTIONS,
 )
 from .pacing import FAST, SLOW
-from .utils import sanitize_dirname
 from .ytdlp_binary import NO_WINDOW, ytdlp_cmd
 
 _PROGRESS_RE = re.compile(r"^\[download\]\s+(\d+(?:\.\d+)?)%")
-_ITEM_RE = re.compile(r"^\[download\] Downloading (?:item|video) (\d+) of (\d+)")
+# First line yt-dlp prints for each URL it is given: marks the start of a playlist item
+_START_RE = re.compile(r"^\[([\w:]+)\] Extracting URL: (.+)$")
 _DEST_RE = re.compile(r"^\[download\] Destination: (.+)$")
 _ALREADY_DONE_RE = re.compile(r"^\[download\] (.+?):? has already been (?:recorded in the archive|downloaded)")
 _THROTTLED_RE = re.compile(
@@ -48,7 +48,7 @@ _PLAYLIST_UNREADABLE_RE = re.compile(r"Unable to recognize playlist\. Downloadin
 _ERROR_ID_RE = re.compile(r"^ERROR: \[([\w]+)\] ([\w-]+): ")
 # Permanent unavailability (deleted, private, terminated account): worth archiving.
 _UNAVAILABLE_RE = re.compile(
-    r"Video unavailable|Private video|This video has been removed|no longer available"
+    r"Video unavailable|video is unavailable|Private video|This video has been removed|no longer available"
     r"|account associated with this video has been terminated",
     re.IGNORECASE,
 )
@@ -60,6 +60,9 @@ _AGE_RESTRICTED_RE = re.compile(r"confirm your age|age.restricted|inappropriate 
 _COOKIE_ERROR_RE = re.compile(r"cookies? database|decrypt", re.IGNORECASE)
 
 AGE_RESTRICTED, COOKIES_FAILED = "age_restricted", "cookies_failed"
+
+# Printed by yt-dlp once a playlist item is fully processed (see playlist_args)
+DONE_MARKER = "@@YTDLP-GUI-DONE"
 
 
 def classify_error(line: str) -> str | None:
@@ -86,11 +89,9 @@ class DownloadPlan:
     output_dir: str
     playlist_name: str = ""
     playlist_count: int = 0
-    archive: str = ""                  # download archive of a playlist
-    legacy_archive: str = ""           # pre-quality archive name, adopted by the job when *archive* is missing
-    # Fast download: builds the command of one chunk -> (pace, --playlist-items selection)
-    chunk_cmd: Callable[[str, str], list[str]] | None = None
-    pending: tuple[int, ...] = ()      # fast download: playlist indices not in the archive yet
+    # Flat listing when the URL is a playlist: the job manager resolves its
+    # folder and manifest, and builds the commands from it (``cmd`` is empty).
+    playlist_info: dict | None = None
 
 
 def escape_tpl(text: str) -> str:
@@ -198,8 +199,10 @@ def resolve_output_path(cfg: DownloadConfig, probe: ProbeResult) -> str:
 # Command builders
 # ---------------------------------------------------------------------------
 
-def build_download_cmd(url: str, cfg: DownloadConfig, extra_args: Sequence[str] = ()) -> list[str]:
-    """Assemble the full yt-dlp command list from the configuration."""
+def build_download_cmd(
+    urls: str | Sequence[str], cfg: DownloadConfig, extra_args: Sequence[str] = (),
+) -> list[str]:
+    """Assemble the full yt-dlp command list for one URL or several (playlist items)."""
     cmd: list[str] = ytdlp_cmd(*format_args(cfg), *auth_args(cfg))
 
     if cfg.is_audio:
@@ -228,42 +231,23 @@ def build_download_cmd(url: str, cfg: DownloadConfig, extra_args: Sequence[str] 
     if cfg.rate_limit.strip():
         cmd += ["-r", cfg.rate_limit.strip()]
 
-    cmd += [*extra_args, "--newline", url]
+    cmd += [*extra_args, "--newline", *([urls] if isinstance(urls, str) else urls)]
     return cmd
 
 
-def archive_path(cfg: DownloadConfig) -> str:
+def playlist_args(pace: str = SLOW) -> list[str]:
     """
-    Download archive of a playlist folder. One file per mode/quality/extension
-    so that downloading the same playlist in another format or quality is not
-    skipped.
-    """
-    quality = cfg.audio_quality if cfg.is_audio else cfg.quality
-    return os.path.join(cfg.output_dir, f".yt-dlp-archive-{cfg.mode}-{quality}-{cfg.final_ext}.txt")
-
-
-def legacy_archive_path(cfg: DownloadConfig) -> str:
-    """Archive name used before the quality was part of it (per mode/extension only)."""
-    return os.path.join(cfg.output_dir, f".yt-dlp-archive-{cfg.mode}-{cfg.final_ext}.txt")
-
-
-def playlist_args(cfg: DownloadConfig, pace: str = SLOW, items: str = "") -> list[str]:
-    """
-    Extra flags for playlist downloads:
+    Extra flags for playlist items:
 
     - pacing (random pause between items, pause between requests, exponential
       retry backoff) to reduce the risk of YouTube rate limiting / bot checks.
       ``pace=FAST`` uses short pauses (fast download bursts, see src/pacing.py);
-    - ``--download-archive``: yt-dlp records an item only once it is fully
-      downloaded *and* post-processed, so a relaunch skips it without even
-      contacting YouTube;
-    - ``--force-overwrites``: any file not in the archive is incomplete (e.g.
-      interrupted during conversion) and is downloaded again from scratch;
-    - ``items``: optional ``--playlist-items`` selection (``"start:end"``).
+    - ``--force-overwrites``: only items to (re)download are given to yt-dlp,
+      so an existing file is outdated or incomplete and is replaced;
+    - a line marking the final file of each item (:func:`parse_done`).
     """
     fast = pace == FAST
-    args = [
-        "--download-archive", archive_path(cfg),
+    return [
         "--force-overwrites",
         "--sleep-requests", str(FAST_SLEEP_REQUESTS if fast else PLAYLIST_SLEEP_REQUESTS),
         "--sleep-interval", str(FAST_SLEEP_MIN if fast else PLAYLIST_SLEEP_MIN),
@@ -271,10 +255,31 @@ def playlist_args(cfg: DownloadConfig, pace: str = SLOW, items: str = "") -> lis
         "--retry-sleep", f"http:{PLAYLIST_RETRY_SLEEP}",
         "--retry-sleep", f"fragment:{PLAYLIST_RETRY_SLEEP}",
         "--extractor-retries", str(PLAYLIST_EXTRACTOR_RETRIES),
+        # --print implies --quiet: --no-quiet keeps the progress lines
+        "--print", f"after_move:{DONE_MARKER} %(extractor_key)s %(id)s %(filepath)s", "--no-quiet",
     ]
-    if items:
-        args += ["--playlist-items", items]
-    return args
+
+
+def item_template(folder: str, with_id: bool = False) -> str:
+    """Output template of playlist items: no index, `` [id]`` only for titles shared by several videos."""
+    return default_template(folder, "%(title)s [%(id)s].%(ext)s" if with_id else "%(title)s.%(ext)s")
+
+
+def build_items_cmd(urls: Sequence[str], cfg: DownloadConfig, pace: str = SLOW, with_id: bool = False) -> list[str]:
+    """One yt-dlp process for several playlist items that share the same settings."""
+    item_cfg = replace(cfg, no_playlist=True, output_tpl=item_template(cfg.output_dir, with_id))
+    return build_download_cmd(list(urls), item_cfg, playlist_args(pace))
+
+
+def parse_done(line: str) -> tuple[str, str] | None:
+    """``(item key, final file path)`` from the line printed once an item is fully processed."""
+    if not line.startswith(DONE_MARKER + " "):
+        return None
+    parts = line[len(DONE_MARKER) + 1:].split(" ", 2)
+    if len(parts) != 3:
+        return None
+    extractor, video_id, path = parts
+    return f"{extractor.lower()} {video_id}", path
 
 
 def list_formats_cmd(url: str, cfg: DownloadConfig | None = None) -> list[str]:
@@ -293,46 +298,6 @@ def list_formats(url: str, cfg: DownloadConfig | None = None) -> tuple[int, str]
     return result.returncode, "\n".join(part.strip() for part in (result.stdout, result.stderr) if part.strip())
 
 
-def read_archive(path: str) -> set[str]:
-    """Entries (``"<extractor> <id>"``) of a download archive; empty if missing or unreadable."""
-    try:
-        with open(path, encoding="utf-8") as fh:
-            return {line.strip() for line in fh if line.strip()}
-    except OSError:
-        return set()
-
-
-def pending_indices(entries: list, count: int, archived: set[str]) -> tuple[int, ...]:
-    """
-    1-based playlist indices still to download: entries whose archive key
-    (yt-dlp's ``ie_key`` lowercased + id) is not in *archived*. Entries without
-    an id or extractor key are kept (yt-dlp decides). Without entries, all
-    *count* indices are pending.
-    """
-    if not entries:
-        return tuple(range(1, count + 1))
-    pending = []
-    for index, entry in enumerate(entries, start=1):
-        entry = entry or {}
-        key = (entry.get("ie_key") or entry.get("extractor_key") or "").lower()
-        if not (key and entry.get("id")) or f"{key} {entry['id']}" not in archived:
-            pending.append(index)
-    return tuple(pending)
-
-
-def items_spec(indices: Sequence[int]) -> str:
-    """``--playlist-items`` selection for sorted *indices*: ``[1, 2, 3, 7]`` → ``"1:3,7"``."""
-    parts: list[str] = []
-    i = 0
-    while i < len(indices):
-        j = i
-        while j + 1 < len(indices) and indices[j + 1] == indices[j] + 1:
-            j += 1
-        parts.append(str(indices[i]) if i == j else f"{indices[i]}:{indices[j]}")
-        i = j + 1
-    return ",".join(parts)
-
-
 def parse_site_wait(line: str) -> float | None:
     """Seconds of a wait imposed by YouTube before the download (pre-roll ad duration)."""
     match = _SITE_WAIT_RE.match(line)
@@ -345,7 +310,7 @@ def parse_progress(line: str) -> float | None:
     return float(match.group(1)) if match else None
 
 
-_OK, _SKIPPED, _UNAVAILABLE, _FAILED = "ok", "skipped", "unavailable", "failed"
+OUTCOME_OK, OUTCOME_SKIPPED, OUTCOME_UNAVAILABLE, OUTCOME_FAILED = "ok", "skipped", "unavailable", "failed"
 
 
 def unavailable_archive_id(line: str) -> str | None:
@@ -362,26 +327,42 @@ def unavailable_archive_id(line: str) -> str | None:
 
 @dataclass
 class PlaylistProgress:
-    """Per-item tracking of a playlist download, fed with yt-dlp output lines."""
+    """
+    Per-item tracking of a playlist download, fed with yt-dlp output lines.
 
-    total: int = 0
-    current: int = 0
+    yt-dlp is given the URLs of the items to download (one process per group
+    of items sharing the same settings): an item starts with its
+    ``Extracting URL`` line and its final file is reported by the line printed
+    by :func:`playlist_args`. The outcome of every finished item is kept in
+    ``results`` until the job manager records it in the playlist manifest.
+    """
+
+    total: int = 0                     # items of the job + already downloaded ones (skipped)
+    current: int = 0                   # 1-based number of the item being processed
     current_title: str = ""
+    current_key: str | None = None
     ok: int = 0
     skipped: int = 0
     unavailable: int = 0
     failed: int = 0
     rate_limited: bool = False
     errors: list[str] = field(default_factory=list)
-    unavailable_ids: list[str] = field(default_factory=list)  # archive entries to record
-    chunked: bool = False              # fast download: yt-dlp numbers items per chunk
-    index_map: list[int] = field(default_factory=list)  # chunk item number -> playlist index
-    item_in_chunk: int = 0             # yt-dlp item number within the current chunk
+    urls: dict[str, str] = field(default_factory=dict)     # URL given to yt-dlp -> item key
+    titles: dict[str, str] = field(default_factory=dict)   # item key -> title (display)
+    results: dict[str, tuple[str, str]] = field(default_factory=dict)  # key -> (outcome, last error), not recorded yet
+    files: dict[str, str] = field(default_factory=dict)    # key -> final file path, not recorded yet
+    item_in_chunk: int = 0             # items started since the last reset (fast download chunk)
     slowdown: bool = False             # 429 / bot check / timeout seen (reset per chunk)
     _outcome: str | None = None        # outcome of the item being processed
-    _item_archive_id: str | None = None
+    _item_error: str = ""
     _item_throttled: bool = False
     _throttled_streak: int = 0
+
+    def __post_init__(self) -> None:
+        # yt-dlp shortens long URLs in "Extracting URL" lines (truncate_string(url, 100, 20))
+        for url, key in list(self.urls.items()):
+            if len(url) > 120:
+                self.urls.setdefault(url[:97] + "..." + url[-20:], key)
 
     @property
     def finished(self) -> int:
@@ -389,12 +370,11 @@ class PlaylistProgress:
 
     def videos_requested(self, include_open: bool = False) -> int:
         """
-        Items that contacted the site (archive skips excluded). The item being
-        processed is counted only with *include_open* (its outcome may still
-        turn into an archive skip while yt-dlp runs).
+        Items that contacted the site (already downloaded ones excluded). The
+        item being processed is counted only with *include_open*.
         """
         count = self.ok + self.unavailable + self.failed
-        if include_open and self._outcome not in (None, _SKIPPED):
+        if include_open and self._outcome not in (None, OUTCOME_SKIPPED):
             count += 1
         return count
 
@@ -407,29 +387,31 @@ class PlaylistProgress:
         """Update the state from one output line. Returns True when a new item starts."""
         if _SLOWDOWN_RE.search(line):
             self.slowdown = True
-        if match := _ITEM_RE.match(line):
+        if match := _START_RE.match(line):
+            url = match.group(2).strip()
+            if self.urls and url not in self.urls:
+                return False  # nested extraction (redirect…) of the current item
             self._close_item()
-            number = int(match.group(1))
-            if self.chunked:
-                self.item_in_chunk = number
-                if number <= len(self.index_map):
-                    self.current = self.index_map[number - 1]
-            else:
-                self.current, self.total = number, int(match.group(2))
-            self.current_title = ""
-            self._outcome = _OK
+            self.current_key = self.urls.get(url)
+            self.current = self.finished + 1
+            self.current_title = self.titles.get(self.current_key or "", "")
+            self.item_in_chunk += 1
+            self._outcome = OUTCOME_OK
             return True
-        if match := _DEST_RE.match(line):
+        if done := parse_done(line):
+            key, path = done
+            self.files[key] = path
+        elif match := _DEST_RE.match(line):
             self.current_title = Path(match.group(1).strip()).stem
         elif match := _ALREADY_DONE_RE.match(line):
-            if self._outcome == _OK:
-                self._outcome = _SKIPPED
+            if self._outcome == OUTCOME_OK:
+                self._outcome = OUTCOME_SKIPPED
         elif line.startswith("ERROR"):
-            archive_id = unavailable_archive_id(line)
-            if archive_id and self._outcome in (_OK, _UNAVAILABLE):
-                self._outcome, self._item_archive_id = _UNAVAILABLE, archive_id
+            if unavailable_archive_id(line) and self._outcome in (OUTCOME_OK, OUTCOME_UNAVAILABLE):
+                self._outcome = OUTCOME_UNAVAILABLE
             elif self._outcome is not None:
-                self._outcome = _FAILED
+                self._outcome = OUTCOME_FAILED
+            self._item_error = line
             if len(self.errors) < PLAYLIST_ERRORS_MAX:
                 prefix = f"#{self.current} " if self.current else ""
                 self.errors.append(prefix + line)
@@ -447,34 +429,43 @@ class PlaylistProgress:
     def abandon_item(self) -> None:
         """Forget the item being processed: it was interrupted and will be downloaded again."""
         self._outcome = None
-        self._item_archive_id = None
+        self._item_error = ""
         self._item_throttled = False
+        if self.current_key:
+            self.files.pop(self.current_key, None)
+        self.current_key = None
 
     def overall_percent(self, item_percent: float | None) -> float:
         if not self.total:
             return 0.0
         done = self.finished
-        if self._outcome == _OK and item_percent:
+        if self._outcome == OUTCOME_OK and item_percent:
             done += item_percent / 100
         return min(100.0, 100.0 * done / self.total)
+
+    def take_results(self) -> tuple[dict[str, tuple[str, str]], dict[str, str]]:
+        """Outcomes and files of the items finished since the last call."""
+        results, self.results = self.results, {}
+        files = {key: self.files.pop(key) for key in list(self.files) if key in results}
+        return results, files
 
     def _close_item(self) -> None:
         if self._outcome is None:
             return
-        if self._outcome == _OK:
+        if self._outcome == OUTCOME_OK:
             self.ok += 1
-        elif self._outcome == _SKIPPED:
+        elif self._outcome == OUTCOME_SKIPPED:
             self.skipped += 1
-        elif self._outcome == _UNAVAILABLE:
+        elif self._outcome == OUTCOME_UNAVAILABLE:
             self.unavailable += 1
-            if self._item_archive_id not in self.unavailable_ids:
-                self.unavailable_ids.append(self._item_archive_id)
         else:
             self.failed += 1
-        if self._outcome != _FAILED:
+        if self._outcome != OUTCOME_FAILED:
             self._throttled_streak = 0
+        if self.current_key:
+            self.results[self.current_key] = (self._outcome, self._item_error)
         self._outcome = None
-        self._item_archive_id = None
+        self._item_error = ""
         self._item_throttled = False
 
 
@@ -542,34 +533,20 @@ def fetch_playlist_info(url: str, cfg: DownloadConfig | None = None) -> dict | N
 
 def prepare_download(url: str, cfg: DownloadConfig) -> DownloadPlan:
     """
-    Decide where and how *url* will be downloaded.
+    Decide how *url* will be downloaded.
 
-    - Playlist mode (``no_playlist=False``) and *url* is a playlist: files go
-      to a sub-folder named after the playlist, prefixed with their index.
-      Paced and resumable (see :func:`playlist_args`).
+    - Playlist mode (``no_playlist=False``) and *url* is a playlist: the plan
+      carries the flat listing; the job manager resolves the playlist folder
+      and its manifest, then downloads the missing items (see src/jobs.py).
     - Otherwise: single-video flow with automatic ``(n)`` deduplication.
     """
     if not cfg.no_playlist:
         playlist = fetch_playlist_info(url, cfg)
         if playlist:
-            name = sanitize_dirname(playlist.get("title") or "", fallback="Playlist")
-            out_dir = str(Path(cfg.output_dir) / name)
-            tpl = default_template(out_dir, "%(playlist_index)s - %(title)s.%(ext)s")
-            plan_cfg = replace(cfg, output_dir=out_dir, output_tpl=tpl)
+            name = playlist.get("title") or "Playlist"
             count = playlist.get("playlist_count") or len(playlist.get("entries") or [])
-            archive, legacy = archive_path(plan_cfg), legacy_archive_path(plan_cfg)
-            chunk_cmd, pending = None, ()
-            if cfg.fast_download and count:
-                # The job adopts the legacy archive before running yt-dlp
-                known = read_archive(archive if os.path.exists(archive) else legacy)
-                pending = pending_indices(playlist.get("entries") or [], count, known)
-
-                def chunk_cmd(pace: str, items: str) -> list[str]:
-                    return build_download_cmd(url, plan_cfg, playlist_args(plan_cfg, pace, items))
             return DownloadPlan(
-                build_download_cmd(url, plan_cfg, playlist_args(plan_cfg)),
-                name, out_dir, playlist_name=name, playlist_count=count,
-                archive=archive, legacy_archive=legacy, chunk_cmd=chunk_cmd, pending=pending,
+                [], name, cfg.output_dir, playlist_name=name, playlist_count=count, playlist_info=playlist,
             )
 
     probe = probe_info(url, cfg)

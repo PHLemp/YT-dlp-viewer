@@ -13,8 +13,8 @@ from src.ui.i18n.fr import STRINGS as T
 def _isolated_app(tmp_path, manager):
     """The real app with no settings file, no yt-dlp section and in-memory jobs/history."""
     return ExitStack(), [
-        patch("src.ui.sidebar.load_settings", return_value={}),
-        patch("src.ui.sidebar.save_settings"),
+        patch("src.ui.prefs.load_settings", return_value={}),
+        patch("src.ui.prefs.save_settings"),
         patch("src.ui.sidebar._render_ytdlp_section"),
         patch("src.ui.actions.get_manager", return_value=manager),
         patch("src.ui.download_view.get_manager", return_value=manager),
@@ -47,6 +47,27 @@ def test_download_clears_the_urls_and_reports_queued_and_duplicate_urls(tmp_path
     assert [toast.value for toast in app.toast] == [T["jobs_queued"].format(n=1), T["urls_duplicate"].format(n=1)]
 
 
+def test_download_uses_the_format_chosen_on_the_page_and_the_sidebar_has_no_format(tmp_path):
+    submitted = []
+    manager = SimpleNamespace(
+        jobs=lambda: [], has_active=lambda: False,
+        submit=lambda urls, cfg: (submitted.append(cfg) or ([object()] * len(urls), None)),
+    )
+    stack, patches = _isolated_app(tmp_path, manager)
+    with stack:
+        for p in patches:
+            stack.enter_context(p)
+        app = AppTest.from_file("../app.py").run()
+        app.radio(key="w_mode").set_value("audio").run()
+        app.text_area(key="url_input").input("https://new").run()
+        _button(app, T["btn_download"]).click().run()
+
+    assert not app.exception
+    assert [cfg.mode for cfg in submitted] == ["audio"]
+    sidebar_keys = {w.key for w in [*app.sidebar.radio, *app.sidebar.selectbox, *app.sidebar.checkbox]}
+    assert not sidebar_keys & {"w_mode", "w_quality", "w_audio_format", "w_embed_metadata", "w_no_playlist"}
+
+
 def test_information_result_survives_reruns_until_cleared(tmp_path):
     manager = SimpleNamespace(jobs=lambda: [], has_active=lambda: False)
     info = {"_type": "video", "title": "My video", "id": "abc", "extractor_key": "Youtube"}
@@ -74,7 +95,7 @@ def test_changing_a_setting_does_not_refetch_but_flags_the_result_as_outdated(tm
     with stack:
         for p in patches:
             stack.enter_context(p)
-        stack.enter_context(patch("src.ui.sidebar.load_settings", return_value={"no_playlist": False}))
+        stack.enter_context(patch("src.ui.prefs.load_settings", return_value={"no_playlist": False}))
         fetch = stack.enter_context(patch(
             "src.ui.info_view.fetch_video_info",
             side_effect=lambda url, cfg: ((video if cfg.no_playlist else playlist), ""),

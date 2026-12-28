@@ -7,6 +7,8 @@ import streamlit as st
 from ..constants import YTDLP_EXE
 from ..history import HistoryStore
 from ..jobs import DownloadManager
+from ..playlist_store import PlaylistStore
+from ..playlist_sync import PlaylistSyncer
 from ..ytdlp_binary import ytdlp_version
 
 
@@ -16,8 +18,18 @@ def get_history_store() -> HistoryStore:
 
 
 @st.cache_resource
+def get_playlist_store() -> PlaylistStore:
+    return PlaylistStore()
+
+
+@st.cache_resource
+def get_syncer() -> PlaylistSyncer:
+    return PlaylistSyncer(get_playlist_store())
+
+
+@st.cache_resource
 def get_manager() -> DownloadManager:
-    return DownloadManager(get_history_store())
+    return DownloadManager(get_history_store(), playlists=get_playlist_store())
 
 
 @st.cache_data(show_spinner=False)

@@ -1,22 +1,22 @@
-from dataclasses import replace
 from pathlib import Path
 
 from src.config import DownloadConfig
 from src.downloader import (
     AGE_RESTRICTED,
     COOKIES_FAILED,
+    DONE_MARKER,
+    OUTCOME_FAILED,
+    OUTCOME_OK,
+    OUTCOME_UNAVAILABLE,
     PlaylistProgress,
     ProbeResult,
-    archive_path,
     build_download_cmd,
+    build_items_cmd,
     classify_error,
-    legacy_archive_path,
     list_formats_cmd,
+    parse_done,
     parse_progress,
     parse_site_wait,
-    pending_indices,
-    items_spec,
-    playlist_args,
     resolve_output_path,
     unavailable_archive_id,
 )
@@ -105,25 +105,13 @@ def test_classify_error():
     assert classify_error("WARNING: confirm your age") is None
 
 
-def test_pending_indices_excludes_archived_entries():
-    entries = [
-        {"id": "a", "ie_key": "Youtube"},
-        {"id": "b", "ie_key": "Youtube"},
-        None,                               # deleted entry: kept, yt-dlp decides
-        {"id": "d", "ie_key": "Youtube"},
-    ]
-    assert pending_indices(entries, 4, {"youtube a", "youtube d"}) == (2, 3)
-    assert pending_indices([], 3, {"youtube a"}) == (1, 2, 3)
-
-
-def test_items_spec_compresses_ranges():
-    assert items_spec([3, 4, 5, 7, 9, 10]) == "3:5,7,9:10"
-    assert items_spec([8]) == "8"
-
-
 def test_parse_site_wait():
     assert parse_site_wait("[download] Sleeping 5.00 seconds as required by the site...") == 5.0
     assert parse_site_wait("[download] Sleeping 7.31 seconds ...") is None
+
+
+def _start(n: int) -> str:
+    return f"[youtube] Extracting URL: https://y/{n}"
 
 
 def test_rate_limit_and_captcha_messages_count_as_throttling():
@@ -131,29 +119,29 @@ def test_rate_limit_and_captcha_messages_count_as_throttling():
     for i in range(1, 4):
         _feed(
             p,
-            f"[download] Downloading item {i} of 9",
+            _start(i),
             "ERROR: [youtube] x: Video unavailable. This content isn't available, try again later."
             if i != 2 else "ERROR: [youtube] x: YouTube is requiring a captcha challenge before playback",
         )
     assert p.rate_limited and p.slowdown
-    assert p.unavailable_ids == []
+    assert p.unavailable == 0
 
 
-def test_playlist_args_use_per_format_archive_and_are_placed_before_url(tmp_path):
-    cfg = DownloadConfig(output_dir=str(tmp_path), mode="audio", audio_format="aac")
-    cmd = build_download_cmd("https://example.com/pl", cfg, playlist_args(cfg))
-    archive = cmd[cmd.index("--download-archive") + 1]
-    assert archive == str(tmp_path / ".yt-dlp-archive-audio-0-m4a.txt")
-    assert "--force-overwrites" in cmd and "--sleep-interval" in cmd
-    assert cmd[-1] == "https://example.com/pl"
+def test_items_cmd_gives_the_urls_without_index_nor_archive(tmp_path):
+    cfg = DownloadConfig(output_dir=str(tmp_path), mode="audio", audio_format="aac", no_playlist=False)
+    cmd = build_items_cmd(["https://y/a", "https://y/b"], cfg)
+    assert cmd[-2:] == ["https://y/a", "https://y/b"]
+    assert cmd[cmd.index("-o") + 1] == str(tmp_path / "%(title)s.%(ext)s")
+    assert "--no-playlist" in cmd and "--force-overwrites" in cmd and "--sleep-interval" in cmd
+    assert "--download-archive" not in cmd and "--playlist-items" not in cmd
+    assert cmd[cmd.index("--print") + 1].startswith(f"after_move:{DONE_MARKER} ")
+    with_id = build_items_cmd(["u"], cfg, with_id=True)
+    assert with_id[with_id.index("-o") + 1].endswith("%(title)s [%(id)s].%(ext)s")
 
 
-def test_archive_depends_on_quality_so_a_better_quality_is_downloaded_again(tmp_path):
-    video = DownloadConfig(output_dir=str(tmp_path), quality="720p")
-    assert archive_path(video) != archive_path(replace(video, quality="best"))
-    audio = DownloadConfig(output_dir=str(tmp_path), mode="audio", audio_quality="128K")
-    assert archive_path(audio) != archive_path(replace(audio, audio_quality="0"))
-    assert legacy_archive_path(video) == str(tmp_path / ".yt-dlp-archive-video-mp4.txt")
+def test_parse_done():
+    assert parse_done(f"{DONE_MARKER} Youtube ab-c C:\\Music\\My song.mp3") == ("youtube ab-c", "C:\\Music\\My song.mp3")
+    assert parse_done("[download] 100% of 1MiB") is None
 
 
 def _feed(progress: PlaylistProgress, *lines: str) -> None:
@@ -161,28 +149,45 @@ def _feed(progress: PlaylistProgress, *lines: str) -> None:
         progress.feed(line)
 
 
-def test_playlist_progress_counts_items():
-    p = PlaylistProgress()
+def test_playlist_progress_tracks_items_by_url():
+    p = PlaylistProgress(
+        total=4, skipped=1, urls={f"https://y/{n}": f"youtube v{n}" for n in (2, 3, 4)},
+        titles={"youtube v2": "Song two"},
+    )
     _feed(
         p,
-        "[download] Downloading item 1 of 4",
-        "[download] abc: has already been recorded in the archive",
-        "[download] Downloading item 2 of 4",
-        r"[download] Destination: C:\Music\Mix\02 - Song.webm",
+        _start(2),
+        "[youtube] Extracting URL: https://other/redirect",   # nested extraction: same item
         "[download]  50.0% of 3.00MiB",
     )
-    assert (p.current, p.total, p.current_title) == (2, 4, "02 - Song")
+    assert (p.current, p.current_key, p.current_title) == (2, "youtube v2", "Song two")
     assert p.overall_percent(50.0) == 100 * 1.5 / 4
     _feed(
         p,
-        "[download] Downloading item 3 of 4",
-        "ERROR: [youtube] xyz: Requested format is not available",
-        "[download] Downloading item 4 of 4",
+        r"[download] Destination: C:\Music\Mix\Song two.webm",
+        f"{DONE_MARKER} Youtube v2 C:\\Music\\Mix\\Song two.mp3",
+        _start(3),
+        "ERROR: [youtube] v3: Requested format is not available",
+        _start(4),
     )
     p.finish()
     assert (p.ok, p.skipped, p.failed) == (2, 1, 1)
-    assert p.errors == ["#3 ERROR: [youtube] xyz: Requested format is not available"]
-    assert not p.rate_limited
+    assert p.errors == ["#3 ERROR: [youtube] v3: Requested format is not available"]
+    results, files = p.take_results()
+    assert results == {
+        "youtube v2": (OUTCOME_OK, ""),
+        "youtube v3": (OUTCOME_FAILED, "ERROR: [youtube] v3: Requested format is not available"),
+        "youtube v4": (OUTCOME_OK, ""),
+    }
+    assert files == {"youtube v2": "C:\\Music\\Mix\\Song two.mp3"}
+    assert p.take_results() == ({}, {})
+
+
+def test_playlist_progress_recognises_urls_shortened_by_ytdlp():
+    url = "https://site.example/video/" + "x" * 150
+    p = PlaylistProgress(urls={url: "site v1"})
+    assert p.feed(f"[site] Extracting URL: {url[:97]}...{url[-20:]}")
+    assert p.current_key == "site v1"
 
 
 def test_unavailable_archive_id():
@@ -190,8 +195,11 @@ def test_unavailable_archive_id():
         "ERROR: [youtube] hFMbuzHxOR4: Video unavailable. This video is not available",
         "ERROR: [youtube] a-b_c: Private video. Sign in if you've been granted access to this video",
         "ERROR: [youtube] abc: Video unavailable. This video has been removed by the uploader",
+        "ERROR: [youtube] AAAAAAAAAAA: This video is unavailable",
     )
-    assert [unavailable_archive_id(line) for line in gone] == ["youtube hFMbuzHxOR4", "youtube a-b_c", "youtube abc"]
+    assert [unavailable_archive_id(line) for line in gone] == [
+        "youtube hFMbuzHxOR4", "youtube a-b_c", "youtube abc", "youtube AAAAAAAAAAA",
+    ]
     for line in (
         "ERROR: [youtube] abc: Video unavailable. This content isn't available, try again later.",
         "ERROR: [youtube] abc: Video unavailable. The uploader has not made this video available in your country",
@@ -202,18 +210,18 @@ def test_unavailable_archive_id():
 
 
 def test_playlist_progress_collects_unavailable_items():
-    p = PlaylistProgress()
+    p = PlaylistProgress(urls={f"https://y/{n}": f"youtube v{n}" for n in (1, 2, 3)})
     _feed(
         p,
-        "[download] Downloading item 1 of 3",
+        _start(1),
         "ERROR: [youtube] hFMbuzHxOR4: Video unavailable. This video is not available",
-        "[download] Downloading item 2 of 3",
+        _start(2),
         "ERROR: [youtube] zzz: Video unavailable. This content isn't available, try again later.",
-        "[download] Downloading item 3 of 3",
+        _start(3),
     )
     p.finish()
     assert (p.ok, p.unavailable, p.failed) == (1, 1, 1)
-    assert p.unavailable_ids == ["youtube hFMbuzHxOR4"]
+    assert p.take_results()[0]["youtube v1"][0] == OUTCOME_UNAVAILABLE
 
 
 def test_playlist_progress_aborts_after_consecutive_throttled_items():
@@ -221,7 +229,7 @@ def test_playlist_progress_aborts_after_consecutive_throttled_items():
     for i in range(1, 4):
         _feed(
             p,
-            f"[download] Downloading item {i} of 9",
+            _start(i),
             "ERROR: [youtube] id: Sign in to confirm you’re not a bot.",
             "ERROR: [youtube] id: HTTP Error 429: Too Many Requests",
         )
@@ -232,9 +240,9 @@ def test_playlist_progress_successful_item_resets_throttle_streak():
     p = PlaylistProgress()
     _feed(
         p,
-        "[download] Downloading item 1 of 9", "ERROR: HTTP Error 429",
-        "[download] Downloading item 2 of 9", "ERROR: HTTP Error 429",
-        "[download] Downloading item 3 of 9",
-        "[download] Downloading item 4 of 9", "ERROR: HTTP Error 429",
+        _start(1), "ERROR: HTTP Error 429",
+        _start(2), "ERROR: HTTP Error 429",
+        _start(3),
+        _start(4), "ERROR: HTTP Error 429",
     )
     assert not p.rate_limited

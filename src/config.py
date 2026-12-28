@@ -1,4 +1,4 @@
-"""Typed download configuration shared by the sidebar, the downloader and the job manager."""
+"""Typed download configuration shared by the settings UI, the downloader and the job manager."""
 
 from dataclasses import asdict, dataclass, fields
 from typing import Literal

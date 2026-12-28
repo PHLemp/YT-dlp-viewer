@@ -20,6 +20,10 @@ else:
 
 HISTORY_FILE: Path = APP_DIR / "history.json"
 SETTINGS_FILE: Path = APP_DIR / "settings.json"
+PLAYLISTS_FILE: Path = APP_DIR / "playlists.json"   # index of the playlist folders the app knows
+
+# Manifest stored in every playlist folder: everything needed to use the folder elsewhere
+PLAYLIST_MANIFEST: str = "yt-dlp-playlist.json"
 
 DEFAULT_OUTPUT_DIR: str = str(Path.home() / "Downloads")
 DEFAULT_SUB_LANGS: str = "fr,en"

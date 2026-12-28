@@ -18,7 +18,7 @@ _STATUS_BY_ICON = {icon: status for status, icon in STATUS_ICONS.items()}
 
 
 def render_history(cfg: DownloadConfig) -> None:
-    """Render the download history stored in ``history.json``. *cfg* is the current sidebar configuration."""
+    """Render the download history stored in ``history.json``. *cfg* is the current Download page configuration."""
     t = get_t()
     store = get_history_store()
     history = store.all()
@@ -93,6 +93,7 @@ def _render_entry(item: dict, item_id: str, cfg: DownloadConfig, store, t: dict)
             if item.get("url"):
                 render_relaunch(
                     item["url"], saved, cfg, summary.get("error_kinds") or [], f"relaunch_{item_id}", t,
+                    playlist_dir=item.get("playlist_dir") or "",
                 )
 
         with col_del:

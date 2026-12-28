@@ -1,26 +1,27 @@
 from string import Formatter
 
+import pytest
+
 from src.ui import i18n
 from src.ui.i18n.fr import STRINGS as FR
 from src.ui.i18n.ru import STRINGS as RU
 
 
-def test_russian_catalog_preserves_keys_and_format_fields():
-    assert RU.keys() == FR.keys()
-    formatter = Formatter()
+def _fields(text: str) -> list[tuple]:
+    return sorted(
+        (field, spec, conversion)
+        for _, field, spec, conversion in Formatter().parse(text)
+        if field is not None
+    )
+
+
+@pytest.mark.parametrize("code", [code for code in i18n.LANGUAGES.values() if code != "fr"])
+def test_catalog_preserves_keys_and_format_fields(code):
+    strings = i18n._CATALOG[code]
+    assert strings.keys() == FR.keys()
     for key, reference in FR.items():
-        assert RU[key].strip(), key
-        reference_fields = [
-            (field, spec, conversion)
-            for _, field, spec, conversion in formatter.parse(reference)
-            if field is not None
-        ]
-        translated_fields = [
-            (field, spec, conversion)
-            for _, field, spec, conversion in formatter.parse(RU[key])
-            if field is not None
-        ]
-        assert sorted(translated_fields) == sorted(reference_fields), key
+        assert strings[key].strip(), key
+        assert _fields(strings[key]) == _fields(reference), key
 
 
 def test_russian_language_selection(monkeypatch):

@@ -7,10 +7,12 @@ import streamlit as st
 
 from ..config import DownloadConfig
 from ..downloader import AGE_RESTRICTED, COOKIES_FAILED
-from ..jobs import DONE, DOWNLOADING, ERROR_YTDLP_MISSING, FAILED, PARTIAL, PREPARING, Job
+from ..jobs import AWAITING, DONE, DOWNLOADING, ERROR_YTDLP_MISSING, FAILED, NEW_COPY, PARTIAL, PREPARING, Job
 from ..utils import open_folder
 from .actions import render_relaunch
 from .i18n import get_t
+from .navigation import open_playlist
+from .playlist_labels import copy_label
 from .state import get_manager
 
 
@@ -18,7 +20,7 @@ def render_jobs(cfg: DownloadConfig) -> None:
     """
     Render the download queue. While jobs are active the panel refreshes
     itself every second (fragment) without rerunning the whole page.
-    *cfg* is the current sidebar configuration (used by "Relaunch").
+    *cfg* is the current Download page configuration (used by "Relaunch").
     """
     if get_manager().has_active():
         _jobs_live(cfg)
@@ -93,6 +95,19 @@ def render_outcome(status: str, summary: dict, cfg: DownloadConfig, key: str, t:
             st.code("\n".join(errors), language="text")
 
 
+def _render_destination_choice(job: Job, t: dict) -> None:
+    """Several local copies of the playlist: ask which one to download into."""
+    st.info(t["dest_question"])
+    options = [*job.destinations, NEW_COPY]
+    choice = st.radio(
+        t["dest_label"], options, key=f"dest_{job.id}", label_visibility="collapsed",
+        format_func=lambda folder: copy_label(folder, t) if folder else t["dest_new_copy"],
+    )
+    if st.button(t["dest_confirm_btn"], key=f"destok_{job.id}", type="primary"):
+        get_manager().choose_destination(job.id, choice)
+        st.rerun()
+
+
 def _render_job(job: Job, cfg: DownloadConfig, t: dict) -> None:
     manager = get_manager()
     with st.container(border=True, key=f"job_{job.id}"):
@@ -113,9 +128,16 @@ def _render_job(job: Job, cfg: DownloadConfig, t: dict) -> None:
                 if job.status in (DONE, PARTIAL) and os.path.isdir(job.output_dir):
                     if st.button(t["open_folder_btn"], key=f"jobopen_{job.id}", help=job.output_dir, width="stretch"):
                         open_folder(job.output_dir)
-                render_relaunch(job.url, job.cfg, cfg, job.error_kinds, f"jobrelaunch_{job.id}", t)
+                if job.url.startswith(("http://", "https://")):
+                    render_relaunch(job.url, job.cfg, cfg, job.error_kinds, f"jobrelaunch_{job.id}", t,
+                                    playlist_dir=job.playlist_dir)
+            if job.playlist_dir and os.path.isdir(job.playlist_dir):
+                if st.button(t["job_open_playlist_btn"], key=f"jobpl_{job.id}", width="stretch"):
+                    open_playlist(job.playlist_dir)
 
         playlist = job.playlist
+        if job.status == AWAITING:
+            _render_destination_choice(job, t)
         if job.status == PREPARING and job.waiting_slot:
             st.caption(t["playlist_waiting"])
 

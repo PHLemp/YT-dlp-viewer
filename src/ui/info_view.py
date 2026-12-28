@@ -1,7 +1,7 @@
 """Info view: Information / Formats lookups and their display.
 
 A lookup runs in a background thread started by the button click and its
-results are kept in the session. Reruns (end of a download, sidebar change, a
+results are kept in the session. Reruns (end of a download, settings change, a
 browser reconnecting…) only display or wait for it: they never start a new
 request. Reading Chromium cookies with the yt-dlp-ChromeCookieUnlock plugin
 restarts the browser's network process, so the page reconnects during the
@@ -50,7 +50,7 @@ def clear_lookup() -> None:
 
 
 def render_lookup(cfg: DownloadConfig) -> None:
-    """Show the last lookup, waiting for the URLs still being fetched. *cfg* is the current sidebar config."""
+    """Show the last lookup, waiting for the URLs still being fetched. *cfg* is the current Download page config."""
     lookup = st.session_state.get(_LOOKUP)
     if not lookup:
         return

@@ -1,7 +1,7 @@
 """Adaptive pacing of playlist downloads ("fast download" option).
 
-The playlist is downloaded in chunks (``--playlist-items start:end``), each one
-run by a separate yt-dlp process with its own pacing:
+The items to download are processed in chunks, each one run by a separate
+yt-dlp process (given the URLs of its items) with its own pacing:
 
 - fast bursts (short pauses) alternating with calm chunks (normal pacing);
 - as soon as YouTube pushes back (HTTP 429, bot check, timeouts) during a
@@ -9,7 +9,7 @@ run by a separate yt-dlp process with its own pacing:
   continues at normal pacing for a while before trying a burst again;
 - after ``max_downgrades`` slowdowns, the rest of the playlist stays calm.
 
-Relaunching yt-dlp per chunk is cheap: the download archive skips finished items.
+Positions are 1-based indices into the list of items still to download.
 """
 
 from dataclasses import dataclass
@@ -27,7 +27,7 @@ FAST, SLOW = "fast", "slow"
 
 @dataclass(frozen=True)
 class Chunk:
-    start: int            # 1-based playlist index, inclusive
+    start: int            # 1-based position in the items to download, inclusive
     end: int              # inclusive
     pace: str             # FAST or SLOW
     pause_before: float   # seconds to wait before starting the chunk
